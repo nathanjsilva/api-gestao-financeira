@@ -8,7 +8,6 @@ use App\Http\Requests\ReserveAccount\StoreReserveAccountRequest;
 use App\Http\Requests\ReserveAccount\UpdateReserveAccountRequest;
 use App\Http\Resources\ReserveAccountResource;
 use App\Services\ReserveAccountService;
-use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -40,16 +39,10 @@ class ReserveAccountController extends Controller
             ->setStatusCode(201);
     }
 
-    public function update(UpdateReserveAccountRequest $request, int $id): ReserveAccountResource|JsonResponse
+    public function update(UpdateReserveAccountRequest $request, int $id): ReserveAccountResource
     {
-        try {
-            $conta = $this->reserveAccountService->atualizar($id, $this->usuarioIdAutenticado(), $request->validated());
-        } catch (DomainException $exception) {
-            $status = str_contains($exception->getMessage(), 'nao encontrada') ? 404 : 422;
-
-            return response()->json(['message' => $exception->getMessage()], $status);
-        }
-
-        return new ReserveAccountResource($conta);
+        return new ReserveAccountResource(
+            $this->reserveAccountService->atualizar($id, $this->usuarioIdAutenticado(), $request->validated())
+        );
     }
 }

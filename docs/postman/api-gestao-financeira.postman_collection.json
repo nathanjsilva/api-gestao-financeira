@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "c4b2a4a9-6f5b-4e8d-9d84-9e2f3f1b7c10",
     "name": "API Gestao Financeira",
-    "description": "Collection da API de Gestao Financeira com autenticacao, categorias, transacoes, reservas mensais e dashboard.",
+    "description": "Collection da API de Gestao Financeira com autenticacao, categorias, transacoes, reservas e investimentos e dashboard.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -461,34 +461,7 @@
           "response": []
         },
         {
-          "name": "Show Monthly Reserve",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/monthly-reserves/1",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "monthly-reserves",
-                "1"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Create Monthly Reserve",
+          "name": "Save Monthly Reserve (upsert)",
           "request": {
             "method": "POST",
             "header": [
@@ -505,10 +478,6 @@
                 "value": "Bearer {{token}}"
               }
             ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"competency\": \"2026-05\",\n  \"reserva_anterior\": 1000.00,\n  \"investimento\": 300.00,\n  \"observations\": \"Reserva do mes\"\n}"
-            },
             "url": {
               "raw": "{{base_url}}/monthly-reserves",
               "host": [
@@ -517,41 +486,10 @@
               "path": [
                 "monthly-reserves"
               ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Update Monthly Reserve",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
+            },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"investimento\": 500.00,\n  \"observations\": \"Reserva ajustada\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/monthly-reserves/1",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "monthly-reserves",
-                "1"
-              ]
+              "raw": "{\n  \"competency\": \"2026-05\",\n  \"observations\": \"Observacoes do mes\"\n}"
             }
           },
           "response": []
@@ -586,11 +524,10 @@
       ]
     },
     {
-      "name": "Dashboard",
-      "description": "Endpoints analiticos para graficos, cards e comparativos.",
+      "name": "Reserve Accounts",
       "item": [
         {
-          "name": "Monthly Summary",
+          "name": "List Reserve Accounts",
           "request": {
             "method": "GET",
             "header": [
@@ -604,18 +541,21 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}/dashboard/monthly-summary?competency=2026-05",
+              "raw": "{{base_url}}/reserve-accounts?competency=2026-05&include_archived=1",
               "host": [
                 "{{base_url}}"
               ],
               "path": [
-                "dashboard",
-                "monthly-summary"
+                "reserve-accounts"
               ],
               "query": [
                 {
                   "key": "competency",
                   "value": "2026-05"
+                },
+                {
+                  "key": "include_archived",
+                  "value": "1"
                 }
               ]
             }
@@ -623,7 +563,116 @@
           "response": []
         },
         {
-          "name": "Category Comparison",
+          "name": "Create Reserve Account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/reserve-accounts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reserve-accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Reserva de emergencia\",\n  \"type\": \"reserve\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Reserve Account",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/reserve-accounts/1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reserve-accounts",
+                "1"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Reserva principal\",\n  \"active\": false,\n  \"competency\": \"2026-05\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Set Reserve Account Balances",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/reserve-account-balances",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "reserve-account-balances"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"competency\": \"2026-05\",\n  \"entries\": [\n    {\n      \"account_id\": 1,\n      \"balance\": 1200,\n      \"note\": \"Saldo declarado\"\n    }\n  ]\n}"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "description": "Endpoints analiticos para graficos, cards e comparativos.",
+      "item": [
+        {
+          "name": "Dashboard Analytics",
           "request": {
             "method": "GET",
             "header": [
@@ -637,96 +686,22 @@
               }
             ],
             "url": {
-              "raw": "{{base_url}}/dashboard/category-comparison?current_competency=2026-05&previous_competency=2026-04",
+              "raw": "{{base_url}}/dashboard/analytics?competency=2026-05&months=6",
               "host": [
                 "{{base_url}}"
               ],
               "path": [
                 "dashboard",
-                "category-comparison"
+                "analytics"
               ],
               "query": [
                 {
-                  "key": "current_competency",
+                  "key": "competency",
                   "value": "2026-05"
                 },
                 {
-                  "key": "previous_competency",
-                  "value": "2026-04"
-                }
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Monthly Evolution",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/dashboard/monthly-evolution?start_competency=2026-01&end_competency=2026-05",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "dashboard",
-                "monthly-evolution"
-              ],
-              "query": [
-                {
-                  "key": "start_competency",
-                  "value": "2026-01"
-                },
-                {
-                  "key": "end_competency",
-                  "value": "2026-05"
-                }
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Month Comparison",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Accept",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": {
-              "raw": "{{base_url}}/dashboard/month-comparison?first_competency=2026-04&second_competency=2026-05",
-              "host": [
-                "{{base_url}}"
-              ],
-              "path": [
-                "dashboard",
-                "month-comparison"
-              ],
-              "query": [
-                {
-                  "key": "first_competency",
-                  "value": "2026-04"
-                },
-                {
-                  "key": "second_competency",
-                  "value": "2026-05"
+                  "key": "months",
+                  "value": "6"
                 }
               ]
             }

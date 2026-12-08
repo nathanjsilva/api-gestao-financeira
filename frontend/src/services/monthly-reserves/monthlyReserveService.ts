@@ -1,29 +1,15 @@
-import { httpClient } from '../api/httpClient'
-
-function getData(response) {
-  return response.data.data
-}
+import { getData, httpClient } from '../api/httpClient'
 
 export const monthlyReserveService = {
   async list() {
     return getData(await httpClient.get('/monthly-reserves'))
   },
 
-  async create(payload) {
+  async save(payload) {
     return getData(await httpClient.post('/monthly-reserves', payload))
-  },
-
-  async update(id, payload) {
-    return getData(await httpClient.put(`/monthly-reserves/${id}`, payload))
   },
 
   async remove(id) {
     await httpClient.delete(`/monthly-reserves/${id}`)
   },
-
-  async listEntries(reserveId) {
-    return getData(await httpClient.get(`/monthly-reserves/${reserveId}/entries`))
-  },
-
 }
-

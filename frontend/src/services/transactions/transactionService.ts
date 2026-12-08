@@ -1,8 +1,4 @@
-import { httpClient } from '../api/httpClient'
-
-function getData(response) {
-  return response.data.data
-}
+import { getData, httpClient } from '../api/httpClient'
 
 export const transactionService = {
   async list(params = {}) {

@@ -2,65 +2,40 @@
 
 namespace App\Services;
 
-use App\Repositories\CardInstallmentRepository;
 use App\Repositories\TransactionRepository;
-use Carbon\Carbon;
-use Illuminate\Support\Facades\Cache;
+use App\Support\Competencia;
 
+/**
+ * Monta o painel analitico do dashboard. Os dados sao lidos a cada requisicao,
+ * sem cache, para refletir imediatamente qualquer cadastro ou alteracao.
+ */
 class FinancialAnalyticsService
 {
     public function __construct(
-        protected DashboardService $dashboardService,
+        protected MonthlySummaryService $monthlySummaryService,
         protected TransactionRepository $transactionRepository,
-        protected CardInstallmentRepository $cardInstallmentRepository,
         protected MonthlyComparisonService $monthlyComparisonService,
         protected CategoryAnalyticsService $categoryAnalyticsService,
-        protected CardAnalyticsService $cardAnalyticsService,
     ) {}
 
     public function obterPainelAnalitico(int $usuarioId, string $competencia, int $meses = 6): array
     {
-        return Cache::remember(
-            $this->chaveDeCache($usuarioId, $competencia, $meses),
-            now()->addMinutes(5),
-            fn (): array => $this->montarPainel($usuarioId, $competencia, $meses)
-        );
-    }
+        $competencias = Competencia::de($competencia)->ultimos($meses);
+        $competenciaAnterior = (string) Competencia::de($competencia)->anterior();
 
-    private function chaveDeCache(int $usuarioId, string $competencia, int $meses): string
-    {
-        $versao = Cache::get("dashboard:user:{$usuarioId}:version", 1);
-
-        return "dashboard:analytics:user:{$usuarioId}:{$competencia}:{$meses}:v{$versao}";
-    }
-
-    protected function montarPainel(int $usuarioId, string $competencia, int $meses): array
-    {
-        $competencias = $this->gerarCompetencias($competencia, $meses);
-        $competenciaAnterior = Carbon::createFromFormat('Y-m', $competencia)->subMonth()->format('Y-m');
-        $competenciasComAnterior = array_values(array_unique([...$competencias, $competenciaAnterior]));
-
-        $evolucao = $this->dashboardService->obterEvolucaoMensal(
+        $resumos = $this->monthlySummaryService->obterResumosPorCompetencia(
             $usuarioId,
-            $competenciasComAnterior[0],
-            end($competenciasComAnterior),
-        )['months'];
+            [...$competencias, $competenciaAnterior],
+        );
+        $mesAtual = $resumos[$competencia];
+        $mesesDoPeriodo = array_map(fn (string $item): array => $resumos[$item], $competencias);
 
-        $mesesIndexados = collect($evolucao)->keyBy('competency');
-        $mesAtual = $mesesIndexados->get($competencia);
-        $mesAnterior = $mesesIndexados->get($competenciaAnterior) ?? $this->resumoVazio($competenciaAnterior);
-        $mesesDoPeriodo = collect($competencias)
-            ->map(fn (string $item): array => $mesesIndexados->get($item) ?? $this->resumoVazio($item))
-            ->values();
-
-        $gastosAtuais = $this->transactionRepository->obterTotaisDeGastosAgrupadosPorCategoria($usuarioId, $competencia);
-        $gastosAnteriores = $this->transactionRepository->obterTotaisDeGastosAgrupadosPorCategoria($usuarioId, $competenciaAnterior);
-        $ranking = $this->categoryAnalyticsService->montarRanking($gastosAtuais, $gastosAnteriores);
-        $gastosCartaoAtuais = $this->cardInstallmentRepository->obterTotalAgrupadoPorCategoria($usuarioId, $competencia);
-        $gastosCartaoAnteriores = $this->cardInstallmentRepository->obterTotalAgrupadoPorCategoria($usuarioId, $competenciaAnterior);
-        $rankingCartao = $this->cardAnalyticsService->montarRankingCategorias($gastosCartaoAtuais, $gastosCartaoAnteriores);
-        $comparacao = $this->monthlyComparisonService->comparar($mesAtual, $mesAnterior);
-        $kpis = $this->montarKpis($mesAtual, $mesesDoPeriodo->all());
+        $ranking = $this->categoryAnalyticsService->montarRanking(
+            $this->transactionRepository->obterGastosPorCategoria($usuarioId, $competencia),
+            $this->transactionRepository->obterGastosPorCategoria($usuarioId, $competenciaAnterior),
+        );
+        $comparacao = $this->monthlyComparisonService->comparar($mesAtual, $resumos[$competenciaAnterior]);
+        $kpis = $this->montarKpis($mesAtual, $mesesDoPeriodo);
 
         return [
             'filters' => [
@@ -77,47 +52,23 @@ class FinancialAnalyticsService
                 'lowest_expense' => ! empty($ranking) ? $ranking[array_key_last($ranking)] : null,
                 'top_growth' => $this->categoryAnalyticsService->categoriasQueMaisCresceram($ranking),
             ],
-            'card_expenses' => [
-                'total' => round((float) $gastosCartaoAtuais->sum('total'), 2),
-                'categories' => $rankingCartao,
-            ],
-            'evolution' => $mesesDoPeriodo->all(),
-            'reserve_evolution' => $this->montarEvolucaoReserva($mesesDoPeriodo->all()),
-            'cash_flow' => $this->montarFluxoCaixa($mesesDoPeriodo->all()),
+            'reserve_evolution' => $this->montarEvolucaoReserva($mesesDoPeriodo),
+            'cash_flow' => $this->montarFluxoCaixa($mesesDoPeriodo),
             'heatmap' => $this->montarHeatmapCategorias($ranking),
-            'insights' => $this->montarInsights($mesAtual, $comparacao, $ranking, $kpis),
+            'insights' => $this->montarInsights($comparacao, $ranking, $kpis),
         ];
-    }
-
-    /**
-     * @return list<string>
-     */
-    protected function gerarCompetencias(string $competenciaFinal, int $meses): array
-    {
-        $inicio = Carbon::createFromFormat('Y-m', $competenciaFinal)->subMonths($meses - 1)->startOfMonth();
-        $fim = Carbon::createFromFormat('Y-m', $competenciaFinal)->startOfMonth();
-        $competencias = [];
-
-        while ($inicio->lessThanOrEqualTo($fim)) {
-            $competencias[] = $inicio->format('Y-m');
-            $inicio->addMonth();
-        }
-
-        return $competencias;
     }
 
     protected function montarKpis(array $mesAtual, array $meses): array
     {
         $totalMeses = max(count($meses), 1);
-        $melhorMes = collect($meses)->sortByDesc('remaining_amount')->first();
-        $piorMes = collect($meses)->sortBy('remaining_amount')->first();
 
         return [
             'average_monthly_expense' => round(collect($meses)->sum('total_expense') / $totalMeses, 2),
             'average_monthly_income' => round(collect($meses)->sum('total_income') / $totalMeses, 2),
             'average_remaining' => round(collect($meses)->sum('remaining_amount') / $totalMeses, 2),
-            'best_month' => $melhorMes,
-            'worst_month' => $piorMes,
+            'best_month' => collect($meses)->sortByDesc('remaining_amount')->first(),
+            'worst_month' => collect($meses)->sortBy('remaining_amount')->first(),
             'income_commitment_rate' => $this->monthlyComparisonService->calcularRendaComprometida(
                 (float) $mesAtual['total_expense'],
                 (float) $mesAtual['total_income'],
@@ -126,71 +77,47 @@ class FinancialAnalyticsService
                 (float) $mesAtual['remaining_amount'],
                 (float) $mesAtual['total_income'],
             ),
-            'projected_closing' => $mesAtual['projected_result'],
-            'projected_result' => $mesAtual['projected_result'],
         ];
     }
 
     protected function montarEvolucaoReserva(array $meses): array
     {
-        return collect($meses)
-            ->map(fn (array $mes): array => [
-                'competency' => $mes['competency'],
-                'previous_reserve' => $mes['previous_reserve'],
-                'current_reserve' => $mes['current_reserve'],
-                'investment' => $mes['investment'],
-                'reserve_total' => $mes['reserve_total'],
-                'investment_total' => $mes['investment_total'],
-                'total_saved' => $mes['total_saved'],
-                'asset_variation' => $mes['asset_variation'],
-            ])
-            ->values()
-            ->all();
+        return array_map(fn (array $mes): array => [
+            'competency' => $mes['competency'],
+            'reserve_total' => $mes['reserve_total'],
+            'investment_total' => $mes['investment_total'],
+            'total_saved' => $mes['total_saved'],
+            'asset_variation' => $mes['asset_variation'],
+        ], $meses);
     }
 
     protected function montarFluxoCaixa(array $meses): array
     {
-        return collect($meses)
-            ->map(fn (array $mes): array => [
-                'competency' => $mes['competency'],
-                'income' => $mes['realized_income'],
-                'expense' => $mes['realized_expense'],
-                'remaining' => $mes['remaining_amount'],
-                'pending_income' => $mes['pending_income'],
-                'pending_expense' => $mes['pending_expense'],
-            ])
-            ->values()
-            ->all();
+        return array_map(fn (array $mes): array => [
+            'competency' => $mes['competency'],
+            'income' => $mes['total_income'],
+            'expense' => $mes['total_expense'],
+            'remaining' => $mes['remaining_amount'],
+        ], $meses);
     }
 
     protected function montarHeatmapCategorias(array $ranking): array
     {
-        return collect($ranking)
-            ->map(fn (array $item): array => [
-                'label' => $item['category_name'],
-                'value' => $item['percentage_of_expenses'],
-                'tone' => match (true) {
-                    $item['percentage_of_expenses'] >= 40 => 'critical',
-                    $item['percentage_of_expenses'] >= 25 => 'warning',
-                    $item['percentage_of_expenses'] >= 12 => 'attention',
-                    default => 'safe',
-                },
-            ])
-            ->values()
-            ->all();
+        return array_map(fn (array $item): array => [
+            'label' => $item['category_name'],
+            'value' => $item['percentage_of_expenses'],
+            'tone' => match (true) {
+                $item['percentage_of_expenses'] >= 40 => 'critical',
+                $item['percentage_of_expenses'] >= 25 => 'warning',
+                $item['percentage_of_expenses'] >= 12 => 'attention',
+                default => 'safe',
+            },
+        ], $ranking);
     }
 
-    protected function montarInsights(array $mesAtual, array $comparacao, array $ranking, array $kpis): array
+    protected function montarInsights(array $comparacao, array $ranking, array $kpis): array
     {
-        $insights = [];
-
-        $insights[] = [
-            'type' => $comparacao['expense_difference'] > 0 ? 'warning' : 'success',
-            'title' => $comparacao['expense_difference'] > 0 ? 'Gastos em alta' : 'Gastos controlados',
-            'description' => $comparacao['expense_difference'] > 0
-                ? "Você gastou {$comparacao['expense_percentage']}% a mais que no mês anterior."
-                : "Você reduziu seus gastos em {$comparacao['expense_percentage']}% versus o mês anterior.",
-        ];
+        $insights = [$this->insightDeGastos($comparacao)];
 
         $insights[] = [
             'type' => $comparacao['reserve_difference'] >= 0 ? 'success' : 'danger',
@@ -226,30 +153,27 @@ class FinancialAnalyticsService
         return $insights;
     }
 
-    protected function resumoVazio(string $competencia): array
+    protected function insightDeGastos(array $comparacao): array
     {
-        return [
-            'competency' => $competencia,
-            'total_income' => 0,
-            'total_expense' => 0,
-            'remaining_amount' => 0,
-            'previous_reserve' => 0,
-            'current_reserve' => 0,
-            'investment' => 0,
-            'total_saved' => 0,
-            'realized_income' => 0,
-            'realized_expense' => 0,
-            'realized_result' => 0,
-            'pending_income' => 0,
-            'pending_expense' => 0,
-            'projected_result' => 0,
-            'reserve_total' => 0,
-            'investment_total' => 0,
-            'previous_total_saved' => 0,
-            'asset_variation' => 0,
-            'reserve_variation' => 0,
-            'investment_variation' => 0,
-            'has_unresolved_archived_items' => false,
-        ];
+        $diferenca = $comparacao['expense_difference'];
+        $percentual = abs($comparacao['expense_percentage']);
+
+        return match (true) {
+            $diferenca > 0 => [
+                'type' => 'warning',
+                'title' => 'Gastos em alta',
+                'description' => "Você gastou {$percentual}% a mais que no mês anterior.",
+            ],
+            $diferenca < 0 => [
+                'type' => 'success',
+                'title' => 'Gastos controlados',
+                'description' => "Você reduziu seus gastos em {$percentual}% versus o mês anterior.",
+            ],
+            default => [
+                'type' => 'info',
+                'title' => 'Gastos estáveis',
+                'description' => 'Seus gastos ficaram iguais aos do mês anterior.',
+            ],
+        };
     }
 }

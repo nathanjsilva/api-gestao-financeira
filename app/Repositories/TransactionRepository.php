@@ -48,34 +48,12 @@ class TransactionRepository
         return $transaction->delete();
     }
 
-    public function obterResumoMensalPorTipo(int $userId, string $competency): Collection
-    {
-        return $this->model
-            ->query()
-            ->select('type', DB::raw('SUM(amount) as total'))
-            ->where('user_id', $userId)
-            ->where('competency', $competency)
-            ->groupBy('type')
-            ->get();
-    }
-
-    public function obterResumoMensalPorTipoEntreCompetencias(int $userId, array $competencias): Collection
-    {
-        return $this->model
-            ->query()
-            ->select(
-                'competency',
-                'type',
-                DB::raw('SUM(amount) as total')
-            )
-            ->where('user_id', $userId)
-            ->whereIn('competency', $competencias)
-            ->where('status', 'paid')
-            ->groupBy('competency', 'type')
-            ->get();
-    }
-
-    public function obterResumoMensalPorTipoEStatusEntreCompetencias(int $userId, array $competencias): Collection
+    /**
+     * Totais por competencia, tipo e status (pagas e pendentes).
+     *
+     * @param  list<string>  $competencias
+     */
+    public function obterTotaisPorTipoEStatus(int $userId, array $competencias): Collection
     {
         return $this->model
             ->query()
@@ -86,43 +64,20 @@ class TransactionRepository
             ->get();
     }
 
-    public function obterTotaisDeGastosAgrupadosPorCategoria(int $userId, string $competency): Collection
+    /**
+     * Gastos da competencia agrupados por categoria, pagos e pendentes.
+     */
+    public function obterGastosPorCategoria(int $userId, string $competency): Collection
     {
         return $this->model
             ->query()
-            ->select(
-                'category_id',
-                DB::raw('SUM(amount) as total')
-            )
+            ->select('category_id', DB::raw('SUM(amount) as total'))
             ->with('category:id,name,type')
             ->where('user_id', $userId)
             ->where('competency', $competency)
             ->where('type', 'expense')
-            ->where('status', 'paid')
             ->groupBy('category_id')
             ->orderByDesc('total')
-            ->get();
-    }
-
-    public function obterTotaisDeGastosPorCategoriaEntreCompetencias(
-        int $userId,
-        string $competenciaInicial,
-        string $competenciaFinal,
-    ): Collection {
-        return $this->model
-            ->query()
-            ->select(
-                'category_id',
-                'competency',
-                DB::raw('SUM(amount) as total')
-            )
-            ->with('category:id,name,type')
-            ->where('user_id', $userId)
-            ->where('type', 'expense')
-            ->where('status', 'paid')
-            ->whereIn('competency', [$competenciaInicial, $competenciaFinal])
-            ->groupBy('category_id', 'competency')
-            ->orderBy('category_id')
             ->get();
     }
 }

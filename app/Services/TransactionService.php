@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Events\DadosFinanceirosAlterados;
+use App\Exceptions\RecursoNaoEncontradoException;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Repositories\CategoryRepository;
@@ -22,9 +22,15 @@ class TransactionService
         return $this->transactionRepository->listarPorUsuarioIdECompetencia($usuarioId, $competencia);
     }
 
-    public function buscarPorId(int $id, int $usuarioId): ?Transaction
+    public function obter(int $id, int $usuarioId): Transaction
     {
-        return $this->transactionRepository->buscarPorIdEUsuarioId($id, $usuarioId);
+        $transacao = $this->transactionRepository->buscarPorIdEUsuarioId($id, $usuarioId);
+
+        if ($transacao === null) {
+            throw new RecursoNaoEncontradoException('Transacao nao encontrada para este usuario.');
+        }
+
+        return $transacao;
     }
 
     public function criar(int $usuarioId, array $dados): Transaction
@@ -35,7 +41,7 @@ class TransactionService
             $dados['type'],
         );
 
-        $transacao = $this->transactionRepository->criar([
+        return $this->transactionRepository->criar([
             'user_id' => $usuarioId,
             'category_id' => $categoria->id,
             'description' => $dados['description'],
@@ -45,51 +51,28 @@ class TransactionService
             'competency' => $dados['competency'],
             'is_recurring' => $dados['is_recurring'],
         ])->load('category:id,name,type');
-
-        event(new DadosFinanceirosAlterados($usuarioId));
-
-        return $transacao;
     }
 
     public function atualizar(int $id, int $usuarioId, array $dados): Transaction
     {
-        $transacao = $this->buscarTransacaoOuFalhar($id, $usuarioId);
+        $transacao = $this->obter($id, $usuarioId);
 
         $tipo = $dados['type'] ?? $transacao->type;
         $categoriaId = $dados['category_id'] ?? $transacao->category_id;
 
         $categoria = $this->validarCategoriaDaTransacao($categoriaId, $usuarioId, $tipo);
 
-        $dadosAtualizados = array_merge($dados, [
+        $this->transactionRepository->atualizar($transacao, array_merge($dados, [
             'category_id' => $categoria->id,
             'type' => $tipo,
-        ]);
-
-        $this->transactionRepository->atualizar($transacao, $dadosAtualizados);
-
-        event(new DadosFinanceirosAlterados($usuarioId));
+        ]));
 
         return $transacao->refresh()->load('category:id,name,type');
     }
 
     public function excluir(int $id, int $usuarioId): void
     {
-        $transacao = $this->buscarTransacaoOuFalhar($id, $usuarioId);
-
-        $this->transactionRepository->excluir($transacao);
-
-        event(new DadosFinanceirosAlterados($usuarioId));
-    }
-
-    protected function buscarTransacaoOuFalhar(int $id, int $usuarioId): Transaction
-    {
-        $transacao = $this->buscarPorId($id, $usuarioId);
-
-        if ($transacao !== null) {
-            return $transacao;
-        }
-
-        throw new DomainException('Transacao nao encontrada para este usuario.');
+        $this->transactionRepository->excluir($this->obter($id, $usuarioId));
     }
 
     protected function validarCategoriaDaTransacao(int $categoriaId, int $usuarioId, string $tipo): Category

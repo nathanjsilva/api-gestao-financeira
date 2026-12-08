@@ -14,10 +14,8 @@ function formatShort(val) {
 }
 
 const series = computed(() => [
-  { name: 'Entradas realizadas', data: props.items.map((i) => Number(i.income || 0)) },
-  { name: 'Gastos realizados', data: props.items.map((i) => Number(i.expense || 0)) },
-  { name: 'Entradas pendentes', data: props.items.map((i) => Number(i.pending_income || 0)) },
-  { name: 'Gastos pendentes', data: props.items.map((i) => Number(i.pending_expense || 0)) },
+  { name: 'Entradas', data: props.items.map((i) => Number(i.income || 0)) },
+  { name: 'Gastos', data: props.items.map((i) => Number(i.expense || 0)) },
 ])
 
 const chartOptions = computed(() => ({
@@ -32,7 +30,7 @@ const chartOptions = computed(() => ({
     animations: { enabled: true, easing: 'easeinout', speed: 400 },
   },
   theme: { mode: 'dark' },
-  colors: ['#6ee7b7', '#fda4af', '#34d399', '#fb7185'],
+  colors: ['#6ee7b7', '#fda4af'],
   plotOptions: {
     bar: { columnWidth: '55%', borderRadius: 4, borderRadiusApplication: 'end' },
   },
@@ -72,12 +70,12 @@ const chartOptions = computed(() => ({
     <div class="mb-5">
       <p class="text-sm font-bold uppercase text-sky-300">Fluxo do dinheiro</p>
       <h2 class="mt-2 text-2xl font-black text-slate-50">Entradas vs gastos</h2>
-      <p class="mt-3 text-sm leading-6 text-slate-400">Separa receitas e despesas realizadas das que ainda estão pendentes.</p>
+      <p class="mt-3 text-sm leading-6 text-slate-400">Compara as entradas e os gastos de cada mês do período.</p>
     </div>
 
     <EmptyState v-if="!items.length" title="Sem dados de fluxo de caixa" description="Registre transações para visualizar o gráfico." />
     <apexchart v-else type="bar" height="280" :options="chartOptions" :series="series" />
 
-    <p class="mt-5 rounded-2xl bg-white/4 p-4 text-sm leading-6 text-slate-400">O resultado realizado considera apenas transações pagas. O projetado inclui as pendentes sem incorporá-las ao patrimônio.</p>
+    <p class="mt-5 rounded-2xl bg-white/4 p-4 text-sm leading-6 text-slate-400">Os totais incluem transações pagas e pendentes. Transações não alteram o patrimônio declarado em Reservas.</p>
   </section>
 </template>

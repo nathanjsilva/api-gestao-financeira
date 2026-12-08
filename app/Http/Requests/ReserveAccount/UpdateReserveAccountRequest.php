@@ -7,6 +7,15 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateReserveAccountRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('name')) {
+            $this->merge([
+                'name' => trim((string) $this->input('name')),
+            ]);
+        }
+    }
+
     public function authorize(): bool
     {
         return true;

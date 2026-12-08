@@ -8,7 +8,6 @@ use App\Http\Requests\Transaction\StoreTransactionRequest;
 use App\Http\Requests\Transaction\UpdateTransactionRequest;
 use App\Http\Resources\TransactionResource;
 use App\Services\TransactionService;
-use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -26,58 +25,32 @@ class TransactionController extends Controller
         );
     }
 
-    public function show(int $id): TransactionResource|JsonResponse
+    public function show(int $id): TransactionResource
     {
-        $transacao = $this->transactionService->buscarPorId($id, $this->usuarioIdAutenticado());
-
-        if ($transacao === null) {
-            return response()->json([
-                'message' => 'Transacao nao encontrada.',
-            ], 404);
-        }
-
-        return new TransactionResource($transacao);
+        return new TransactionResource(
+            $this->transactionService->obter($id, $this->usuarioIdAutenticado())
+        );
     }
 
-    public function store(StoreTransactionRequest $request): TransactionResource|JsonResponse
+    public function store(StoreTransactionRequest $request): JsonResponse
     {
-        try {
-            $transacao = $this->transactionService->criar($this->usuarioIdAutenticado(), $request->validated());
-        } catch (DomainException $exception) {
-            return response()->json([
-                'message' => $exception->getMessage(),
-            ], 422);
-        }
+        $transacao = $this->transactionService->criar($this->usuarioIdAutenticado(), $request->validated());
 
         return (new TransactionResource($transacao))
             ->response()
             ->setStatusCode(201);
     }
 
-    public function update(UpdateTransactionRequest $request, int $id): TransactionResource|JsonResponse
+    public function update(UpdateTransactionRequest $request, int $id): TransactionResource
     {
-        try {
-            $transacao = $this->transactionService->atualizar($id, $this->usuarioIdAutenticado(), $request->validated());
-        } catch (DomainException $exception) {
-            $status = $exception->getMessage() === 'Transacao nao encontrada para este usuario.' ? 404 : 422;
-
-            return response()->json([
-                'message' => $exception->getMessage(),
-            ], $status);
-        }
-
-        return new TransactionResource($transacao);
+        return new TransactionResource(
+            $this->transactionService->atualizar($id, $this->usuarioIdAutenticado(), $request->validated())
+        );
     }
 
-    public function destroy(int $id): Response|JsonResponse
+    public function destroy(int $id): Response
     {
-        try {
-            $this->transactionService->excluir($id, $this->usuarioIdAutenticado());
-        } catch (DomainException $exception) {
-            return response()->json([
-                'message' => $exception->getMessage(),
-            ], 404);
-        }
+        $this->transactionService->excluir($id, $this->usuarioIdAutenticado());
 
         return response()->noContent();
     }

@@ -14,22 +14,20 @@ class MonthlyReserveResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $saldo = $this->saldo_calculado;
+        $resumo = $this->resumo ?? [];
 
         return [
             'id' => $this->id,
             'competency' => $this->competency,
-            'investimento' => $this->investimento,
             'observations' => $this->observations,
-            'total_income' => $saldo['total_income'] ?? null,
-            'total_expense' => $saldo['total_expense'] ?? null,
-            'remaining_amount' => $saldo['remaining_amount'] ?? null,
-            'current_reserve' => $saldo['current_reserve'] ?? null,
-            'reserve_total' => $saldo['reserve_total'] ?? null,
-            'investment_total' => $saldo['investment_total'] ?? null,
-            'reserve_variation' => $saldo['reserve_variation'] ?? null,
-            'investment_variation' => $saldo['investment_variation'] ?? null,
-            'total_saved' => $saldo['total_saved'] ?? null,
+            'total_income' => $resumo['total_income'] ?? null,
+            'total_expense' => $resumo['total_expense'] ?? null,
+            'remaining_amount' => $resumo['remaining_amount'] ?? null,
+            'reserve_total' => $resumo['reserve_total'] ?? null,
+            'investment_total' => $resumo['investment_total'] ?? null,
+            'reserve_variation' => $resumo['reserve_variation'] ?? null,
+            'investment_variation' => $resumo['investment_variation'] ?? null,
+            'total_saved' => $resumo['total_saved'] ?? null,
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

@@ -2,8 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\MonthlyReserve;
-use App\Models\MonthlyReserveEntry;
 use App\Models\ReserveAccount;
 use App\Models\ReserveAccountEntry;
 use App\Models\User;
@@ -18,16 +16,21 @@ class LegacyInvestmentMigrationTest extends TestCase
     public function test_migration_arquiva_uma_vez_zera_apenas_dados_legados_e_restaura_no_rollback(): void
     {
         $usuario = User::factory()->create();
-        $reservaMensal = MonthlyReserve::create([
+        $criadoEm = now()->startOfSecond();
+        $reservaMensalId = DB::table('monthly_reserves')->insertGetId([
             'user_id' => $usuario->id,
             'competency' => '2025-12',
             'investimento' => 725,
             'observations' => 'registro original',
+            'created_at' => $criadoEm,
+            'updated_at' => $criadoEm,
         ]);
-        $lancamento = MonthlyReserveEntry::create([
-            'monthly_reserve_id' => $reservaMensal->id,
+        $lancamentoId = DB::table('monthly_reserve_entries')->insertGetId([
+            'monthly_reserve_id' => $reservaMensalId,
             'description' => 'Aporte histórico',
             'amount' => 725,
+            'created_at' => $criadoEm,
+            'updated_at' => $criadoEm,
         ]);
         $novoInvestimento = ReserveAccount::create([
             'user_id' => $usuario->id,
@@ -45,34 +48,34 @@ class LegacyInvestmentMigrationTest extends TestCase
         $migration->up();
         $migration->up();
 
-        $this->assertSame('0.00', $reservaMensal->fresh()->investimento);
-        $this->assertSame('0.00', $lancamento->fresh()->amount);
+        $this->assertEquals(0, DB::table('monthly_reserves')->where('id', $reservaMensalId)->value('investimento'));
+        $this->assertEquals(0, DB::table('monthly_reserve_entries')->where('id', $lancamentoId)->value('amount'));
         $this->assertSame('725.00', $novoInvestimento->entries()->firstOrFail()->balance);
         $this->assertDatabaseHas('legacy_monthly_reserve_archives', [
-            'source_id' => $reservaMensal->id,
+            'source_id' => $reservaMensalId,
             'user_id' => $usuario->id,
             'competency' => '2025-12',
             'investimento' => '725.00',
             'observations' => 'registro original',
         ]);
         $this->assertDatabaseHas('legacy_monthly_reserve_entry_archives', [
-            'source_id' => $lancamento->id,
-            'monthly_reserve_id' => $reservaMensal->id,
+            'source_id' => $lancamentoId,
+            'monthly_reserve_id' => $reservaMensalId,
             'description' => 'Aporte histórico',
             'amount' => '725.00',
         ]);
         $this->assertSame(
-            $reservaMensal->created_at->format('Y-m-d H:i:s'),
-            DB::table('legacy_monthly_reserve_archives')->where('source_id', $reservaMensal->id)->value('source_created_at'),
+            $criadoEm->format('Y-m-d H:i:s'),
+            DB::table('legacy_monthly_reserve_archives')->where('source_id', $reservaMensalId)->value('source_created_at'),
         );
         $this->assertSame(1, DB::table('legacy_monthly_reserve_archives')->count());
         $this->assertSame(1, DB::table('legacy_monthly_reserve_entry_archives')->count());
 
-        DB::table('monthly_reserves')->where('id', $reservaMensal->id)->delete();
+        DB::table('monthly_reserves')->where('id', $reservaMensalId)->delete();
         $migration->down();
 
-        $this->assertSame('725.00', MonthlyReserve::findOrFail($reservaMensal->id)->investimento);
-        $this->assertSame('725.00', MonthlyReserveEntry::findOrFail($lancamento->id)->amount);
+        $this->assertEquals(725, DB::table('monthly_reserves')->where('id', $reservaMensalId)->value('investimento'));
+        $this->assertEquals(725, DB::table('monthly_reserve_entries')->where('id', $lancamentoId)->value('amount'));
         $this->assertSame('725.00', $novoInvestimento->entries()->firstOrFail()->balance);
     }
 }

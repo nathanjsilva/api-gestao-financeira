@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, type PropType } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseInput from '../base/BaseInput.vue'
 import BaseMonthPicker from '../base/BaseMonthPicker.vue'
@@ -29,22 +29,22 @@ type ReserveItem = {
 
 type ItemDraft = { name: string; balance: number | string; note: string }
 
+type RegisteredCompetency = { id: number; competency: string; observations: string | null }
+
 const props = defineProps({
-  reserveId: { type: [Number, String], default: null },
   initialCompetency: { type: String, required: true },
-  initialObservations: { type: String, default: '' },
+  reserves: { type: Array as PropType<RegisteredCompetency[]>, default: () => [] },
   showCancel: { type: Boolean, default: false },
   allowReset: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['saved', 'cancel'])
-const currentId = ref(props.reserveId)
 const { isLoading, withLoading } = useLoading()
 const { generalError, clearErrors, setErrorsFromApi, fieldError } = useFormErrors()
 const { isLoading: isItemsLoading, withLoading: withItemsLoading } = useLoading()
 const { generalError: itemsError, clearErrors: clearItemsError, setErrorsFromApi: setItemsError } = useFormErrors()
 
-const form = reactive({ competency: props.initialCompetency, observations: props.initialObservations })
+const form = reactive({ competency: props.initialCompetency, observations: '' })
 const items = ref<ReserveItem[]>([])
 const drafts = reactive<Record<number, ItemDraft>>({})
 const newItemName = ref('')
@@ -63,7 +63,9 @@ const investmentTotal = computed(() => activeItems.value
   .filter((item) => item.type === 'investment')
   .reduce((sum, item) => sum + Number(drafts[item.id]?.balance || 0), 0))
 const totalSaved = computed(() => reserveTotal.value + investmentTotal.value)
-const submitLabel = computed(() => currentId.value ? 'Salvar alterações' : 'Registrar competência')
+const existingReserve = computed(() => props.reserves.find((reserve) => reserve.competency === form.competency) || null)
+const submitLabel = computed(() => existingReserve.value ? 'Salvar alterações' : 'Registrar competência')
+const isCurrentCompetency = computed(() => form.competency === getCurrentCompetency())
 
 function buildDrafts(list: ReserveItem[]) {
   for (const key of Object.keys(drafts)) delete drafts[Number(key)]
@@ -93,6 +95,13 @@ async function loadItems(competency: string) {
 }
 
 watch(() => form.competency, loadItems, { immediate: true })
+
+// Ao escolher uma competencia ja registrada, o editor carrega suas observacoes.
+watch(
+  [() => form.competency, () => existingReserve.value?.id],
+  () => { form.observations = existingReserve.value?.observations ?? '' },
+  { immediate: true },
+)
 
 async function saveItemBalances(competency: string) {
   const entries = []
@@ -145,20 +154,10 @@ async function handleSubmit() {
   await withLoading(async () => {
     try {
       await saveItemBalances(form.competency)
-      if (currentId.value) {
-        emit('saved', await monthlyReserveService.update(currentId.value, {
-          competency: form.competency,
-          observations: form.observations,
-        }))
-      } else {
-        const created = await monthlyReserveService.create({
-          competency: form.competency,
-          investimento: 0,
-          observations: form.observations,
-        })
-        currentId.value = created.id
-        emit('saved', created)
-      }
+      emit('saved', await monthlyReserveService.save({
+        competency: form.competency,
+        observations: form.observations,
+      }))
       await loadItems(form.competency)
     } catch (error) {
       setErrorsFromApi(error)
@@ -166,10 +165,8 @@ async function handleSubmit() {
   })
 }
 
-function resetToBlankDraft() {
-  currentId.value = null
+function resetToCurrentCompetency() {
   form.competency = getCurrentCompetency()
-  form.observations = ''
   clearErrors()
 }
 </script>
@@ -236,7 +233,7 @@ function resetToBlankDraft() {
       <div class="grid gap-3">
         <BaseButton type="submit" class="w-full" :loading="isLoading">{{ submitLabel }}</BaseButton>
         <BaseButton v-if="showCancel" type="button" class="w-full" variant="secondary" @click="$emit('cancel')">Cancelar</BaseButton>
-        <BaseButton v-if="allowReset && currentId" type="button" class="w-full" variant="secondary" @click="resetToBlankDraft">Cancelar edição e iniciar nova competência</BaseButton>
+        <BaseButton v-if="allowReset && !isCurrentCompetency" type="button" class="w-full" variant="secondary" @click="resetToCurrentCompetency">Voltar para a competência atual</BaseButton>
       </div>
     </form>
   </div>

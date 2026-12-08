@@ -266,6 +266,7 @@ async function removeTransaction(transaction) {
   })
 }
 
+watch(() => filters.competency, loadTransactions)
 onMounted(loadInitialData)
 </script>
 
@@ -280,7 +281,7 @@ onMounted(loadInitialData)
         <template #actions>
           <div class="grid gap-3 @min-[40rem]:grid-cols-[1fr_120px]">
             <BaseMonthPicker id="transactions-competency" v-model="filters.competency" label="Competência" />
-            <BaseButton class="@min-[40rem]:mt-7" :loading="isLoading" @click="loadTransactions">Filtrar</BaseButton>
+            <BaseButton class="@min-[40rem]:mt-7" variant="secondary" :loading="isLoading" @click="loadTransactions">Atualizar</BaseButton>
           </div>
         </template>
       </PageHeader>

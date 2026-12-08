@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import BaseInput from '../../components/base/BaseInput.vue'
-import CardExpensesByCategory from '../../components/dashboard/CardExpensesByCategory.vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import BaseMonthPicker from '../../components/base/BaseMonthPicker.vue'
+import BaseSelect from '../../components/base/BaseSelect.vue'
 import CashFlowChart from '../../components/dashboard/CashFlowChart.vue'
 import CategoryRanking from '../../components/dashboard/CategoryRanking.vue'
 import ExpenseChart from '../../components/dashboard/ExpenseChart.vue'
@@ -16,19 +16,25 @@ import { useLoading } from '../../composables/useLoading'
 import { getCurrentCompetency } from '../../helpers/competency'
 import { formatCurrency } from '../../helpers/currency'
 import { formatPercentage } from '../../helpers/percentage'
+import { isRequestCanceled } from '../../services/api/httpClient'
 import { dashboardService } from '../../services/dashboard/dashboardService'
 
+const PERIOD_OPTIONS = Array.from({ length: 11 }, (_, index) => ({
+  label: `${index + 2} meses`,
+  value: String(index + 2),
+}))
+
 const competency = ref(getCurrentCompetency())
-const months = ref(6)
+const months = ref('6')
 const analytics = ref(null)
 const { isLoading, withLoading } = useLoading()
 const { generalError, clearErrors, setErrorsFromApi } = useFormErrors()
+let pendingRequest: AbortController | null = null
 
 const overview = computed(() => analytics.value?.overview || {})
 const comparison = computed(() => analytics.value?.comparison || {})
 const kpis = computed(() => analytics.value?.kpis || {})
 const categories = computed(() => analytics.value?.categories?.ranking || [])
-const cardExpenses = computed(() => analytics.value?.card_expenses || { total: 0, categories: [] })
 const insights = computed(() => analytics.value?.insights || [])
 const reserveEvolution = computed(() => analytics.value?.reserve_evolution || [])
 const cashFlow = computed(() => analytics.value?.cash_flow || [])
@@ -39,22 +45,28 @@ async function loadAnalytics() {
     return
   }
 
+  pendingRequest?.abort()
+  const request = new AbortController()
+  pendingRequest = request
   clearErrors()
 
   await withLoading(async () => {
     try {
       analytics.value = await dashboardService.analytics({
         competency: competency.value,
-        months: months.value,
-      })
+        months: months.value || undefined,
+      }, request.signal)
     } catch (error) {
-      setErrorsFromApi(error)
+      if (!isRequestCanceled(error)) {
+        setErrorsFromApi(error)
+      }
     }
   })
 }
 
 watch([competency, months], loadAnalytics)
 onMounted(loadAnalytics)
+onBeforeUnmount(() => pendingRequest?.abort())
 </script>
 
 <template>
@@ -66,9 +78,9 @@ onMounted(loadAnalytics)
         description="Entenda para onde seu dinheiro está indo, compare meses e acompanhe a evolução da sua reserva."
       >
         <template #actions>
-          <div class="grid gap-3 @min-[40rem]:grid-cols-[180px_150px]">
-            <BaseInput id="dashboard-competency" v-model="competency" label="Competência" type="month" />
-            <BaseInput id="dashboard-months" v-model="months" label="Período" type="number" />
+          <div class="grid gap-3 @min-[40rem]:grid-cols-[minmax(0,1fr)_150px]">
+            <BaseMonthPicker id="dashboard-competency" v-model="competency" label="Competência" />
+            <BaseSelect id="dashboard-months" v-model="months" label="Período" placeholder="6 meses" :options="PERIOD_OPTIONS" />
           </div>
         </template>
       </PageHeader>
@@ -81,39 +93,32 @@ onMounted(loadAnalytics)
       Há itens antigos arquivados sem competência de arquivamento confirmada. Eles foram omitidos do patrimônio histórico até a revisão.
     </p>
 
-    <div v-if="isLoading && !analytics" class="grid gap-4 @min-[48rem]:grid-cols-2 @min-[80rem]:grid-cols-4">
-      <div v-for="item in 4" :key="item" class="skeleton-card" />
+    <div v-if="isLoading && !analytics" class="grid gap-4 @min-[48rem]:grid-cols-2 @min-[80rem]:grid-cols-3">
+      <div v-for="item in 3" :key="item" class="skeleton-card" />
     </div>
 
     <template v-else>
-      <div class="grid gap-4 @min-[48rem]:grid-cols-2 @min-[80rem]:grid-cols-4">
+      <div class="grid gap-4 @min-[48rem]:grid-cols-2 @min-[80rem]:grid-cols-3">
         <FinancialCard
-          label="Entradas realizadas"
+          label="Entradas do mês"
           :value="formatCurrency(overview.total_income)"
-          :hint="`Pendentes: ${formatCurrency(overview.pending_income)}`"
+          :hint="`Inclui ${formatCurrency(overview.pending_income)} pendentes`"
           accent="emerald"
           trend="up"
         />
         <FinancialCard
-          label="Gastos realizados"
+          label="Gastos do mês"
           :value="formatCurrency(overview.total_expense)"
-          :hint="`Pendentes: ${formatCurrency(overview.pending_expense)} · ${formatPercentage(kpis.income_commitment_rate)} da renda realizada`"
+          :hint="`Inclui ${formatCurrency(overview.pending_expense)} pendentes · ${formatPercentage(kpis.income_commitment_rate)} das entradas`"
           accent="rose"
           :trend="comparison.expense_difference > 0 ? 'down' : 'up'"
         />
         <FinancialCard
-          label="Saldo restante"
+          label="Saldo do mês"
           :value="formatCurrency(overview.remaining_amount)"
           :hint="`Taxa de economia: ${formatPercentage(kpis.savings_rate)}`"
           accent="sky"
           :trend="overview.remaining_amount >= 0 ? 'up' : 'down'"
-        />
-        <FinancialCard
-          label="Resultado projetado"
-          :value="formatCurrency(overview.projected_result)"
-          hint="Resultado realizado + receitas e despesas pendentes"
-          accent="rose"
-          trend="neutral"
         />
         <FinancialCard
           label="Reserva atual"
@@ -148,10 +153,6 @@ onMounted(loadAnalytics)
         <CategoryRanking :categories="categories" />
       </div>
 
-      <div class="mt-5">
-        <CardExpensesByCategory :total="cardExpenses.total" :categories="cardExpenses.categories" />
-      </div>
-
       <div class="mt-5 grid gap-4 @min-[80rem]:grid-cols-[1fr_1fr]">
         <CashFlowChart :items="cashFlow" />
         <ReserveEvolution :items="reserveEvolution" />
@@ -183,27 +184,22 @@ onMounted(loadAnalytics)
             <div class="kpi-tile">
               <span>Melhor mês</span>
               <strong>{{ kpis.best_month?.competency || '-' }}</strong>
-              <small>Mês com maior saldo restante entre entradas e gastos.</small>
+              <small>Mês com maior saldo entre entradas e gastos.</small>
             </div>
             <div class="kpi-tile">
               <span>Pior mês</span>
               <strong>{{ kpis.worst_month?.competency || '-' }}</strong>
-              <small>Mês com menor saldo restante no período analisado.</small>
+              <small>Mês com menor saldo no período analisado.</small>
             </div>
-            <div class="kpi-tile">
+            <div class="kpi-tile @min-[40rem]:col-span-2">
               <span>Saldo médio</span>
               <strong>{{ formatCurrency(kpis.average_remaining) }}</strong>
               <small>Média do dinheiro que sobrou em cada mês.</small>
             </div>
-            <div class="kpi-tile">
-              <span>Previsão de fechamento</span>
-              <strong>{{ formatCurrency(kpis.projected_closing) }}</strong>
-              <small>Saldo restante calculado para a competência selecionada.</small>
-            </div>
           </div>
 
           <p class="mt-5 rounded-2xl bg-white/[0.04] p-4 text-sm leading-6 text-slate-400">
-            Cálculo geral: usamos os meses do período escolhido, somamos entradas, gastos e saldo restante,
+            Cálculo geral: usamos os meses do período escolhido, somando todas as transações (pagas e pendentes),
             depois geramos médias e identificamos melhor e pior mês pelo saldo final.
           </p>
         </section>

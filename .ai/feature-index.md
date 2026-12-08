@@ -9,9 +9,16 @@ Este índice localiza os contextos funcionais e os principais arquivos atuais. A
 | Autenticação | backend/contexts/auth.md | frontend/overview.md |
 | Categorias financeiras | backend/contexts/categories.md | frontend/overview.md |
 | Transações | backend/contexts/transactions.md | frontend/overview.md |
-| Reserva mensal, contas e investimentos | backend/contexts/monthly-reserve.md | frontend/overview.md |
-| Dashboard financeiro geral | backend/contexts/dashboard.md | frontend/overview.md |
-| Cartões, categorias, compras e parcelas | backend/contexts/cards.md | frontend/cards.md |
+| Reservas e investimentos | backend/contexts/monthly-reserve.md | frontend/overview.md |
+| Dashboard | backend/contexts/dashboard.md | frontend/overview.md |
+
+O módulo de cartões está indisponível temporariamente e não possui código no projeto (ver project-context.md).
+
+## Transversal (backend)
+
+- app/Support/Competencia.php: competência anterior e listas de meses, sem transbordo de fim de mês.
+- app/Exceptions/RecursoNaoEncontradoException.php e o handler em bootstrap/app.php: 404 para recurso inexistente, 422 para DomainException.
+- app/Rules/CompetencyRule.php: validação de competência YYYY-MM.
 
 ## Autenticação
 
@@ -47,16 +54,15 @@ Frontend:
 - frontend/src/services/transactions/transactionService.ts
 - frontend/src/constants/transactions.ts
 
-## Reserva mensal
+## Reservas e investimentos
 
 Backend:
-- MonthlyReserveController e MonthlyReserveEntryController
-- ReserveAccountController e ReserveAccountEntryController
-- MonthlyReserveService e ReserveAccountService
-- MonthlyReserveRepository, MonthlyReserveEntryRepository, ReserveAccountRepository e ReserveAccountEntryRepository
-- Requests em app/Http/Requests/MonthlyReserve e app/Http/Requests/ReserveAccount
-- Resources MonthlyReserveResource, MonthlyReserveEntryResource, ReserveAccountResource e ReserveAccountEntryResource
-- Models MonthlyReserve, MonthlyReserveEntry, ReserveAccount e ReserveAccountEntry
+- ReserveAccountController, ReserveAccountEntryController e MonthlyReserveController
+- ReserveAccountService e MonthlyReserveService
+- ReserveAccountRepository, ReserveAccountEntryRepository, ReserveAccountStatusRepository e MonthlyReserveRepository
+- Requests em app/Http/Requests/ReserveAccount e app/Http/Requests/MonthlyReserve
+- Resources ReserveAccountResource, ReserveAccountEntryResource e MonthlyReserveResource
+- Models ReserveAccount, ReserveAccountEntry, ReserveAccountStatusEntry e MonthlyReserve
 
 Frontend:
 - frontend/src/pages/monthly-reserve/MonthlyReservePage.vue
@@ -66,40 +72,21 @@ Frontend:
 - frontend/src/services/monthly-reserves/monthlyReserveService.ts
 - frontend/src/services/reserve-accounts/reserveAccountService.ts
 
-## Dashboard financeiro geral
+## Dashboard
 
-Backend: DashboardController, DashboardService, FinancialAnalyticsService, CategoryAnalyticsService, MonthlyComparisonService, Requests em app/Http/Requests/Dashboard e Resources Dashboard*.
+Backend: DashboardController, FinancialAnalyticsRequest, DashboardAnalyticsResource, FinancialAnalyticsService, MonthlySummaryService, CategoryAnalyticsService e MonthlyComparisonService.
 
 Frontend:
 - frontend/src/pages/dashboard/DashboardPage.vue
 - frontend/src/services/dashboard/dashboardService.ts
 - Componentes em frontend/src/components/dashboard
 
-## Cartões
-
-O fluxo e as regras completas estão em backend/contexts/cards.md e frontend/cards.md.
-
-Backend: CardController, CardCategoryController, CardPurchaseController, CardDashboardController; CardService, CardCategoryService, CardPurchaseService, CardAnalyticsService, CardDashboardService; CardRepository, CardCategoryRepository, CardPurchaseRepository, CardInstallmentRepository; Models Card, CardCategory, CardPurchase e CardInstallment; requests em app/Http/Requests/Card, CardCategory, CardPurchase e CardDashboard; Resources Card*; evento CartaoDadosAlterados e listener InvalidarCacheCartoes.
-
-Frontend:
-- frontend/src/pages/card-purchases/CardPurchasesPage.vue
-- frontend/src/pages/cards/CardsPage.vue
-- frontend/src/pages/card-categories/CardCategoriesPage.vue
-- Services em frontend/src/services/cards, card-categories, card-purchases e card-dashboard
-- Componentes em frontend/src/components/cards, card-categories, card-purchases e card-dashboard
-- frontend/src/helpers/cardInstallments.ts
-- frontend/src/constants/cardPurchases.ts
-
 ## Arquivos compartilhados do frontend
 
 - Inicialização e configuração: frontend/src/main.ts, frontend/src/App.vue, frontend/src/env.d.ts, frontend/tsconfig.json, frontend/vite.config.ts e frontend/package.json.
 - Rotas e sessão: frontend/src/router/index.ts, frontend/src/router/routes.ts, frontend/src/middleware e frontend/src/stores/authStore.ts.
-- Cliente HTTP: frontend/src/services/api/httpClient.ts e frontend/src/constants/api.ts.
+- Cliente HTTP: frontend/src/services/api/httpClient.ts (inclui getData) e frontend/src/constants/api.ts.
 - Componentes reutilizáveis: frontend/src/components/base, data-display, layout e shared.
 - Composables: frontend/src/composables/useFormErrors.ts, useLoading.ts e usePagination.ts.
 - Helpers: frontend/src/helpers/apiError.ts, competency.ts, currency.ts e percentage.ts.
 - Constantes: frontend/src/constants/layouts.ts, routeNames.ts e transactions.ts.
-
-## Atualização funcional — Reservas e Dashboard (2026-11)
-
-A funcionalidade de reserva mensal agora atende múltiplos itens por usuário, com classificação Reserva/Investimento e snapshots de saldo total por competência. Consulte as regras atualizadas em `backend/contexts/monthly-reserve.md` e `backend/contexts/dashboard.md`; as descrições antigas de aportes e fórmulas foram substituídas.

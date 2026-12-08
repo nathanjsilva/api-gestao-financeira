@@ -15,47 +15,54 @@ class ReserveAccountTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function declararSaldo(int $contaId, string $competencia, float $saldo, ?string $nota = null): void
+    {
+        $this->putJson('/api/reserve-account-balances', [
+            'competency' => $competencia,
+            'entries' => [['account_id' => $contaId, 'balance' => $saldo, 'note' => $nota]],
+        ])->assertOk();
+    }
+
+    private function resumo(string $competencia): array
+    {
+        return $this->getJson("/api/dashboard/analytics?competency={$competencia}")
+            ->assertOk()
+            ->json('data.overview');
+    }
+
     public function test_criar_conta_e_declarar_saldo_do_mes(): void
     {
-        $usuario = User::factory()->create();
-        Sanctum::actingAs($usuario);
+        Sanctum::actingAs(User::factory()->create());
 
-        $conta = $this->postJson('/api/reserve-accounts', ['name' => 'Nathan'])
+        $conta = $this->postJson('/api/reserve-accounts', ['name' => '  Nathan  '])
             ->assertCreated()
             ->json('data');
+        $this->assertSame('Nathan', $conta['name']);
 
-        $this->putJson("/api/reserve-accounts/{$conta['id']}/entries/2026-01", [
-            'balance' => 5000,
-            'note' => 'Saldo inicial',
-        ])->assertSuccessful();
+        $this->declararSaldo($conta['id'], '2026-01', 5000, 'Saldo inicial');
 
-        $response = $this->getJson('/api/reserve-accounts?competency=2026-01');
-
-        $response->assertOk();
-        $contaListada = collect($response->json('data'))->firstWhere('id', $conta['id']);
+        $contaListada = collect($this->getJson('/api/reserve-accounts?competency=2026-01')->assertOk()->json('data'))
+            ->firstWhere('id', $conta['id']);
 
         $this->assertEquals(5000, $contaListada['current_balance']);
+        $this->assertSame('Saldo inicial', $contaListada['note']);
         $this->assertFalse($contaListada['is_inherited']);
     }
 
     public function test_saldo_e_herdado_automaticamente_quando_mes_nao_e_declarado(): void
     {
-        $usuario = User::factory()->create();
-        Sanctum::actingAs($usuario);
+        Sanctum::actingAs(User::factory()->create());
 
-        $conta = $this->postJson('/api/reserve-accounts', ['name' => 'Esposa'])
-            ->assertCreated()
-            ->json('data');
+        $conta = $this->postJson('/api/reserve-accounts', ['name' => 'Esposa'])->assertCreated()->json('data');
+        $this->declararSaldo($conta['id'], '2026-01', 3000);
+        $this->declararSaldo($conta['id'], '2026-02', 3500);
 
-        $this->putJson("/api/reserve-accounts/{$conta['id']}/entries/2026-01", ['balance' => 3000])
-            ->assertSuccessful();
+        $contaListada = collect($this->getJson('/api/reserve-accounts?competency=2026-03')->assertOk()->json('data'))
+            ->firstWhere('id', $conta['id']);
 
-        $response = $this->getJson('/api/reserve-accounts?competency=2026-03');
-
-        $response->assertOk();
-        $contaListada = collect($response->json('data'))->firstWhere('id', $conta['id']);
-
-        $this->assertEquals(3000, $contaListada['current_balance']);
+        $this->assertEquals(3500, $contaListada['current_balance']);
+        $this->assertEquals(3500, $contaListada['previous_balance']);
+        $this->assertEquals(0, $contaListada['delta']);
         $this->assertTrue($contaListada['is_inherited']);
     }
 
@@ -69,9 +76,8 @@ class ReserveAccountTest extends TestCase
 
         $nathan = $this->postJson('/api/reserve-accounts', ['name' => 'Nathan'])->json('data');
         $esposa = $this->postJson('/api/reserve-accounts', ['name' => 'Esposa'])->json('data');
-
-        $this->putJson("/api/reserve-accounts/{$nathan['id']}/entries/2026-05", ['balance' => 5000])->assertSuccessful();
-        $this->putJson("/api/reserve-accounts/{$esposa['id']}/entries/2026-05", ['balance' => 3000])->assertSuccessful();
+        $this->declararSaldo($nathan['id'], '2026-05', 5000);
+        $this->declararSaldo($esposa['id'], '2026-05', 3000);
 
         Transaction::create([
             'user_id' => $usuario->id, 'category_id' => $categoriaEntrada->id, 'description' => 'Salário',
@@ -82,14 +88,14 @@ class ReserveAccountTest extends TestCase
             'amount' => 8500, 'type' => 'expense', 'status' => 'paid', 'competency' => '2026-05', 'is_recurring' => false,
         ]);
 
-        $resumo = $this->getJson('/api/dashboard/monthly-summary?competency=2026-05')->assertOk()->json('data');
+        $resumo = $this->resumo('2026-05');
 
         $this->assertEquals(500, $resumo['remaining_amount']);
-        $this->assertEquals(8000, $resumo['current_reserve']);
+        $this->assertEquals(8000, $resumo['reserve_total']);
         $this->assertEquals(8000, $resumo['total_saved']);
     }
 
-    public function test_dashboard_separa_reservas_investimentos_e_transacoes_pendentes(): void
+    public function test_dashboard_separa_reservas_e_investimentos_e_soma_transacoes_pendentes(): void
     {
         $usuario = User::factory()->create();
         Sanctum::actingAs($usuario);
@@ -99,10 +105,10 @@ class ReserveAccountTest extends TestCase
         $reserva = $this->postJson('/api/reserve-accounts', ['name' => 'Conta corrente'])->assertCreated()->json('data');
         $investimento = $this->postJson('/api/reserve-accounts', ['name' => 'CDB', 'type' => 'investment'])
             ->assertCreated()->json('data');
-        $this->putJson("/api/reserve-accounts/{$reserva['id']}/entries/2026-04", ['balance' => 800])->assertSuccessful();
-        $this->putJson("/api/reserve-accounts/{$investimento['id']}/entries/2026-04", ['balance' => 300])->assertSuccessful();
-        $this->putJson("/api/reserve-accounts/{$reserva['id']}/entries/2026-05", ['balance' => 900])->assertSuccessful();
-        $this->putJson("/api/reserve-accounts/{$investimento['id']}/entries/2026-05", ['balance' => 400])->assertSuccessful();
+        $this->declararSaldo($reserva['id'], '2026-04', 800);
+        $this->declararSaldo($investimento['id'], '2026-04', 300);
+        $this->declararSaldo($reserva['id'], '2026-05', 900);
+        $this->declararSaldo($investimento['id'], '2026-05', 400);
 
         Transaction::create([
             'user_id' => $usuario->id, 'category_id' => $categoria->id, 'description' => 'Recebido',
@@ -117,16 +123,17 @@ class ReserveAccountTest extends TestCase
             'amount' => 20, 'type' => 'expense', 'status' => 'pending', 'competency' => '2026-05', 'is_recurring' => false,
         ]);
 
-        $resumo = $this->getJson('/api/dashboard/monthly-summary?competency=2026-05')->assertOk()->json('data');
+        $resumo = $this->resumo('2026-05');
 
         $this->assertEquals(900, $resumo['reserve_total']);
         $this->assertEquals(400, $resumo['investment_total']);
         $this->assertEquals(1300, $resumo['total_saved']);
-        $this->assertEquals(100, $resumo['realized_result']);
+        $this->assertEquals(200, $resumo['asset_variation']);
+        $this->assertEquals(150, $resumo['total_income']);
+        $this->assertEquals(20, $resumo['total_expense']);
+        $this->assertEquals(130, $resumo['remaining_amount']);
         $this->assertEquals(50, $resumo['pending_income']);
         $this->assertEquals(20, $resumo['pending_expense']);
-        $this->assertEquals(130, $resumo['projected_result']);
-        $this->assertEquals(200, $resumo['asset_variation']);
     }
 
     public function test_conta_arquivada_sem_data_conhecida_exige_revisao_e_preserva_o_historico(): void
@@ -145,38 +152,35 @@ class ReserveAccountTest extends TestCase
             'balance' => 1000,
         ]);
 
-        $antesDaRevisao = $this->getJson('/api/dashboard/monthly-summary?competency=2026-01')
-            ->assertOk()->json('data');
+        $antesDaRevisao = $this->resumo('2026-01');
         $this->assertEquals(0, $antesDaRevisao['reserve_total']);
         $this->assertTrue($antesDaRevisao['has_unresolved_archived_items']);
+
+        $this->putJson("/api/reserve-accounts/{$conta->id}", ['active' => true, 'competency' => '2026-02'])
+            ->assertUnprocessable();
 
         $this->putJson("/api/reserve-accounts/{$conta->id}", [
             'active' => false,
             'competency' => '2026-02',
         ])->assertOk();
 
-        $historicoConfirmado = $this->getJson('/api/dashboard/monthly-summary?competency=2026-01')
-            ->assertOk()->json('data');
+        $historicoConfirmado = $this->resumo('2026-01');
         $this->assertEquals(1000, $historicoConfirmado['reserve_total']);
         $this->assertFalse($historicoConfirmado['has_unresolved_archived_items']);
-
-        $depoisDoArquivo = $this->getJson('/api/dashboard/monthly-summary?competency=2026-02')
-            ->assertOk()->json('data');
-        $this->assertEquals(0, $depoisDoArquivo['reserve_total']);
+        $this->assertEquals(0, $this->resumo('2026-02')['reserve_total']);
     }
 
     public function test_conta_arquivada_deixa_de_somar_mas_mantem_historico(): void
     {
-        $usuario = User::factory()->create();
-        Sanctum::actingAs($usuario);
+        Sanctum::actingAs(User::factory()->create());
 
         $conta = $this->postJson('/api/reserve-accounts', ['name' => 'Viagem'])->json('data');
-        $this->putJson("/api/reserve-accounts/{$conta['id']}/entries/2026-01", ['balance' => 1000])->assertSuccessful();
+        $this->declararSaldo($conta['id'], '2026-01', 1000);
 
         $this->putJson("/api/reserve-accounts/{$conta['id']}", ['active' => false, 'competency' => '2026-02'])->assertOk();
 
-        $resumoAnterior = $this->getJson('/api/dashboard/monthly-summary?competency=2026-01')->assertOk()->json('data');
-        $this->assertEquals(1000, $resumoAnterior['reserve_total']);
+        $this->assertEquals(1000, $this->resumo('2026-01')['reserve_total']);
+        $this->assertEquals(0, $this->resumo('2026-02')['reserve_total']);
 
         $this->getJson('/api/reserve-accounts?competency=2026-02')
             ->assertOk()
@@ -187,37 +191,18 @@ class ReserveAccountTest extends TestCase
             ->assertJsonCount(1, 'data')
             ->json('data.0');
         $this->assertFalse($arquivada['active']);
+        $this->assertEquals(1000, $arquivada['current_balance']);
 
-        $resumo = $this->getJson('/api/dashboard/monthly-summary?competency=2026-02')->assertOk()->json('data');
-        $this->assertEquals(0, $resumo['current_reserve']);
-
-        $historico = $this->getJson("/api/reserve-accounts/{$conta['id']}/entries")->assertOk()->json('data');
-        $this->assertCount(1, $historico);
-        $this->assertEquals(1000, $historico[0]['balance']);
-    }
-
-    public function test_excluir_saldo_do_mes_volta_a_herdar_do_mes_anterior(): void
-    {
-        $usuario = User::factory()->create();
-        Sanctum::actingAs($usuario);
-
-        $conta = $this->postJson('/api/reserve-accounts', ['name' => 'Nathan'])->json('data');
-        $this->putJson("/api/reserve-accounts/{$conta['id']}/entries/2026-01", ['balance' => 5000])->assertSuccessful();
-        $this->putJson("/api/reserve-accounts/{$conta['id']}/entries/2026-02", ['balance' => 2000])->assertSuccessful();
-
-        $this->deleteJson("/api/reserve-accounts/{$conta['id']}/entries/2026-02")->assertNoContent();
-
-        $response = $this->getJson('/api/reserve-accounts?competency=2026-02');
-        $contaListada = collect($response->json('data'))->firstWhere('id', $conta['id']);
-
-        $this->assertEquals(5000, $contaListada['current_balance']);
-        $this->assertTrue($contaListada['is_inherited']);
+        $this->assertDatabaseHas('reserve_account_entries', [
+            'reserve_account_id' => $conta['id'],
+            'competency' => '2026-01',
+            'balance' => '1000.00',
+        ]);
     }
 
     public function test_atualizar_saldos_de_varias_contas_em_lote(): void
     {
-        $usuario = User::factory()->create();
-        Sanctum::actingAs($usuario);
+        Sanctum::actingAs(User::factory()->create());
 
         $contaA = $this->postJson('/api/reserve-accounts', ['name' => 'Emergencia'])->json('data');
         $contaB = $this->postJson('/api/reserve-accounts', ['name' => 'Viagem'])->json('data');
@@ -267,5 +252,15 @@ class ReserveAccountTest extends TestCase
             'reserve_account_id' => $contaDoUsuario['id'],
             'competency' => '2026-05',
         ]);
+    }
+
+    public function test_usuario_nao_altera_conta_de_outro_usuario(): void
+    {
+        $outroUsuario = User::factory()->create();
+        $conta = ReserveAccount::create(['user_id' => $outroUsuario->id, 'name' => 'Privada', 'active' => true]);
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->putJson("/api/reserve-accounts/{$conta->id}", ['name' => 'Invadida'])->assertNotFound();
+        $this->assertSame('Privada', $conta->fresh()->name);
     }
 }

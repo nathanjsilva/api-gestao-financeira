@@ -9,12 +9,12 @@ Este documento descreve a implementação encontrada no repositório. O AGENTS.m
 | SPA | Vue 3, TypeScript, Vite, Vue Router, Pinia, Axios, Tailwind CSS 4 e ApexCharts | Navegação, formulários, sessão local e apresentação. |
 | API | Laravel 13, Sanctum; Composer exige PHP ^8.3 e a imagem Docker atual usa PHP 8.4 com Apache | Autenticação, validação, autorização, domínio, cálculos e JSON. |
 | Persistência | Eloquent e banco configurado pelo ambiente | Entidades, relações, restrições e agregações. O Compose fornece MySQL 8. |
-| Cache | Cache configurável do Laravel | Dashboards analíticos com TTL de cinco minutos e versões isoladas por usuário. |
+| Processamento | Síncrono, na própria requisição | Sem filas e sem cache no dashboard; cada consulta lê o banco. |
 | Execução local | Aplicação web/PHP e banco no Compose; Vite separado | API em localhost:8000 e SPA em localhost:5173. |
 
-A SPA tem entrada em frontend/index.html e frontend/src/main.ts. O Compose não tem serviço para o Vite nem publica frontend/dist. A rota web / do Laravel serve welcome, não a SPA. O cliente usa VITE_API_BASE_URL, com padrão http://localhost:8000/api. Redis está disponível no Compose, mas o uso depende do driver de cache configurado.
+A SPA tem entrada em frontend/index.html e frontend/src/main.ts. O Compose não tem serviço para o Vite nem publica frontend/dist. A rota web / do Laravel serve welcome, não a SPA. O cliente usa VITE_API_BASE_URL, com padrão http://localhost:8000/api. Redis está disponível no Compose, mas o uso depende do driver de cache configurado (sessões e limites de requisição).
 
-Não há integração bancária, ciclo de fatura, pagamento de cartão, recorrência agendada ou processamento de domínio por fila implementados.
+Não há integração bancária, recorrência agendada nem processamento por fila. O módulo de cartões está indisponível temporariamente.
 
 ## Fluxo ponta a ponta
 
@@ -50,13 +50,6 @@ flowchart LR
     Api --> Client
     Client --> Pages
     Client -. "401: limpa sessão e redireciona ao login" .-> Guards
-
-    Service -. "evento após mutação financeira" .-> FinanceEvent["DadosFinanceirosAlterados"]
-    Service -. "evento após mutação de cartão" .-> CardEvent["CartaoDadosAlterados"]
-    FinanceEvent --> FinanceListener["InvalidarCacheDashboard"]
-    CardEvent --> CardListener["InvalidarCacheCartoes"]
-    FinanceListener --> FinanceCache[("Cache geral, versão por usuário")]
-    CardListener --> CardCache[("Cache de cartões, versão por usuário")]
 ~~~
 
 O throttle específico limita cadastro e login. O middleware da API força negociação JSON. As rotas privadas ainda passam por auth:sanctum; os guards do navegador servem à navegação e não substituem essa autorização.
@@ -108,14 +101,10 @@ O registro exige nome, email único e senha confirmada com mínimo de oito carac
 |---|---|---|
 | /login | pages/auth/LoginPage.vue | Login público; visitante. |
 | /cadastro | pages/auth/RegisterPage.vue | Cadastro público; visitante. |
-| /dashboard | pages/dashboard/DashboardPage.vue | Dashboard financeiro geral. |
+| /dashboard | pages/dashboard/DashboardPage.vue | Dashboard financeiro. |
 | /categorias | pages/categories/CategoriesPage.vue | Categorias de entrada e saída. |
 | /transacoes | pages/transactions/TransactionsPage.vue | Transações de uma competência e filtros locais. |
-| /reserva-mensal | pages/monthly-reserve/MonthlyReservePage.vue | Contas, snapshots, itens de investimento e resumo mensal. |
-| /cartoes/compras | pages/card-purchases/CardPurchasesPage.vue | Compras, parcelas da competência e dashboard de cartões. |
-| /cartoes/gerenciar | pages/cards/CardsPage.vue | Gerenciar e reativar cartões. |
-| /cartoes/categorias | pages/card-categories/CardCategoriesPage.vue | Gerenciar e reativar categorias de cartão. |
-| /cartoes/analise | — | Redireciona para /cartoes/compras. |
+| /reserva-mensal | pages/monthly-reserve/MonthlyReservePage.vue | Itens de reserva e investimento, saldos declarados e competências registradas. |
 
 AuthenticatedLayout contém a navegação privada; PublicLayout atende autenticação. Os services Vue centralizam chamadas por módulo e usam o httpClient comum.
 
@@ -127,18 +116,9 @@ erDiagram
     USERS ||--o{ TRANSACTIONS : owns
     CATEGORIES ||--o{ TRANSACTIONS : classifies
     USERS ||--o{ MONTHLY_RESERVES : owns
-    MONTHLY_RESERVES ||--o{ MONTHLY_RESERVE_ENTRIES : groups
     USERS ||--o{ RESERVE_ACCOUNTS : owns
     RESERVE_ACCOUNTS ||--o{ RESERVE_ACCOUNT_ENTRIES : snapshots
-    USERS ||--o{ CARDS : owns
-    USERS ||--o{ CARD_CATEGORIES : owns
-    USERS ||--o{ CARD_PURCHASES : owns
-    CARDS ||--o{ CARD_PURCHASES : records
-    CARD_CATEGORIES ||--o{ CARD_PURCHASES : classifies
-    CARD_PURCHASES ||--|{ CARD_INSTALLMENTS : generates
-    USERS ||--o{ CARD_INSTALLMENTS : scopes
-    CARDS ||--o{ CARD_INSTALLMENTS : aggregates
-    CARD_CATEGORIES ||--o{ CARD_INSTALLMENTS : aggregates
+    RESERVE_ACCOUNTS ||--o{ RESERVE_ACCOUNT_STATUS_ENTRIES : status
 
     USERS {
         bigint id PK
@@ -167,20 +147,15 @@ erDiagram
         bigint id PK
         bigint user_id FK
         string competency
-        decimal investimento
         text observations
-    }
-    MONTHLY_RESERVE_ENTRIES {
-        bigint id PK
-        bigint monthly_reserve_id FK
-        string description
-        decimal amount
     }
     RESERVE_ACCOUNTS {
         bigint id PK
         bigint user_id FK
         string name
+        enum type
         boolean active
+        boolean archive_status_needs_review
     }
     RESERVE_ACCOUNT_ENTRIES {
         bigint id PK
@@ -189,65 +164,35 @@ erDiagram
         decimal balance
         text note
     }
-    CARDS {
+    RESERVE_ACCOUNT_STATUS_ENTRIES {
         bigint id PK
-        bigint user_id FK
-        string name
-        string responsible_person
-        boolean active
-    }
-    CARD_CATEGORIES {
-        bigint id PK
-        bigint user_id FK
-        string name
-        boolean active
-    }
-    CARD_PURCHASES {
-        bigint id PK
-        bigint user_id FK
-        bigint card_id FK
-        bigint card_category_id FK
-        decimal total_amount
-        date purchase_date
-        string reference_competency
-        enum payment_type
-        integer installments_total
-        integer starting_installment_number
-    }
-    CARD_INSTALLMENTS {
-        bigint id PK
-        bigint card_purchase_id FK
-        bigint user_id FK
-        bigint card_id FK
-        bigint card_category_id FK
-        enum payment_type
-        integer installment_number
+        bigint reserve_account_id FK
         string competency
-        decimal amount
+        boolean active
     }
 ~~~
 
-Categorias de cartão são independentes de categorias financeiras. Parcelas repetem usuário, cartão e categoria para agregação. Uma compra gera ao menos uma parcela. Restrições e valores exatos devem ser confirmados nas migrations atuais.
+As tabelas do módulo de cartões (cards, card_categories, card_purchases e card_installments), a coluna legada monthly_reserves.investimento e a tabela monthly_reserve_entries continuam no banco apenas para preservar dados; nenhum código da aplicação as lê ou grava. Restrições e valores exatos devem ser confirmados nas migrations atuais.
 
 ## Regras comuns de entrada, autorização e resposta
 
-- Competências usam YYYY-MM e CompetencyRule valida formato e mês.
-- Exceção observada: as rotas individuais de snapshot /reserve-accounts/{id}/entries/{competency} restringem apenas o formato YYYY-MM na rota e não aplicam CompetencyRule ao mês. A listagem com filtro e a gravação em lote validam formato e mês. Este desvio do AGENTS.md é documentado sem alteração do código.
+- Competências usam YYYY-MM e CompetencyRule valida formato e mês. No backend, cálculos de competência anterior e janelas de meses usam app/Support/Competencia.php.
 - Rotas de cadastro/login são públicas; as demais rotas listadas em routes/api.php estão sob auth:sanctum.
 - O user_id de gravações vem da identidade autenticada, não do body.
 - Repositories e Services limitam consultas e mutações ao usuário. IDs de relações são verificados para o mesmo usuário e regras do módulo.
-- Responses da API são JSON. Criação normalmente retorna 201, consulta/atualização 200, exclusão 204, e validação inválida 422. Alguns erros de domínio retornam 404 ou 422 conforme o Controller.
+- Responses da API são JSON. Criação normalmente retorna 201, consulta/atualização 200, exclusão 204 e validação inválida 422.
+- Erros de domínio são tratados no handler central em bootstrap/app.php: RecursoNaoEncontradoException responde 404 (recurso inexistente ou de outro usuário) e DomainException responde 422. Controllers não têm try/catch.
 - Form Requests fazem validação de borda; Services verificam regras de domínio não expressas apenas pela validação declarativa.
 
 ## Módulos e interdependências
 
 ### Categorias e transações
 
-Categorias gerais aceitam income e expense e são únicas por usuário, nome e tipo. Transações exigem uma categoria do mesmo usuário e cujo tipo coincida com o tipo da transação. A atualização de categoria é parcial; a alteração do tipo não reclassifica transações existentes.
+Categorias aceitam income e expense e são únicas por usuário, nome e tipo. Transações exigem uma categoria do mesmo usuário cujo tipo coincida com o tipo da transação. Categorias com transações não podem ser excluídas nem mudar de tipo (422).
 
 ~~~mermaid
 flowchart TD
-    CategoryPage["Categorias gerais"] --> CategoryService["CategoryService"]
+    CategoryPage["Categorias"] --> CategoryService["CategoryService"]
     CategoryService --> CategoryTable[("categories")]
     TransactionPage["Transações"] --> TransactionServiceVue["transactionService"]
     TransactionServiceVue --> TransactionAPI["/api/transactions?competency=YYYY-MM"]
@@ -256,120 +201,71 @@ flowchart TD
     Request --> Controller["TransactionController"]
     Controller --> Domain["TransactionService"]
     Domain --> CheckCategory{"Categoria do usuário e tipo compatível?"}
-    CheckCategory -->|"não"| Invalid["Erro de domínio; resposta 422"]
+    CheckCategory -->|"não"| Invalid["DomainException; resposta 422"]
     CheckCategory -->|"sim"| TransactionRepo["TransactionRepository"]
     TransactionRepo --> TransactionTable[("transactions")]
     TransactionRepo --> CategoryTable
-    Domain --> FinancialEvent["DadosFinanceirosAlterados"]
-    FinancialEvent --> FinancialCache["Invalida versão do dashboard geral"]
-    TransactionTable --> Dashboard["Dashboard financeiro geral"]
-    ReserveTables["Snapshots e investimento mensal"] --> Dashboard
-    CardTables["Parcelas de cartão"] -. "não integram" .-> Dashboard
+    TransactionTable --> Dashboard["Dashboard (lido a cada consulta)"]
+    ReserveTables["Saldos declarados de reservas e investimentos"] --> Dashboard
 ~~~
 
-A listagem de transações exige competência. Status paid e pending entram nos agregados. is_recurring não gera transações futuras. Categorias gerais não disparam evento de invalidação do dashboard; nomes cacheados podem permanecer até o TTL.
+A listagem de transações exige competência. Status paid e pending entram nos totais. is_recurring não gera transações futuras.
 
-### Dashboard financeiro geral
+### Dashboard financeiro
 
-O DashboardController expõe resumo mensal, comparação de categorias, evolução, comparação entre competências e analytics. Analytics aceita janela de 2 a 12 meses, padrão 6. O dashboard geral agrega transações, snapshots das contas ativas e investimento mensal. Não consulta card_installments.
+O DashboardController expõe somente GET /dashboard/analytics, com janela de 2 a 12 meses (padrão 6). O dashboard agrega transações e os saldos vigentes dos itens patrimoniais e é calculado a cada requisição, sem cache.
 
 Para usuário u e competência c:
 
 ~~~text
-Receitas(c) = soma das transações income em c
-Despesas(c) = soma das transações expense em c
-SaldoDoMês(c) = Receitas(c) - Despesas(c)
+Entradas(c) = soma das transações income em c (pagas e pendentes)
+Gastos(c)   = soma das transações expense em c (pagas e pendentes)
+SaldoDoMês(c) = Entradas(c) - Gastos(c)
 
-SaldoVigente(conta, c) = último balance com competência <= c
-SaldoVigente(conta, c) = 0 no agregado se não há snapshot anterior ou atual
-ReservaBase(c) = soma dos saldos vigentes das contas atualmente ativas
-ReservaAtual(c) = ReservaBase(c) + SaldoDoMês(c)
-Investimento(c) = monthly_reserves.investimento ou 0
-TotalGuardado(c) = ReservaAtual(c) + Investimento(c)
+SaldoVigente(item, c) = último balance declarado com competência <= c (0 se não houver)
+Reserva(c)      = soma dos saldos vigentes dos itens reserve ativos em c
+Investimento(c) = soma dos saldos vigentes dos itens investment ativos em c
+TotalGuardado(c) = Reserva(c) + Investimento(c)
+VariaçãoPatrimonial(c) = TotalGuardado(c) - TotalGuardado(c - 1 mês)
 ~~~
 
-O status atual da conta determina se ela entra em todas as competências consultadas, inclusive históricas. previous_reserve é uma soma calculada, não um campo persistido nem necessariamente o fechamento real do mês anterior. Como snapshots não são movimentos, a fórmula pode contar saldo duas vezes se a declaração já inclui a sobra.
+O status de cada item em c é o último registro de status com competência <= c; arquivar um item retira seu saldo apenas a partir da competência informada. O saldo do mês não altera o patrimônio: os saldos de Reservas são declarados pelo usuário.
 
-Analytics inclui evolução, fluxo, ranking de despesas, participação por categoria, heatmap, insights e KPIs. As médias usam todos os meses da janela, inclusive vazios. best_month e worst_month são o maior e o menor remaining_amount. income_commitment_rate é despesa/entrada × 100; savings_rate é saldo restante/entrada × 100; ambos são zero quando a entrada é menor ou igual a zero. projected_closing é somente o saldo restante da competência selecionada.
+Analytics inclui overview, comparação com o mês anterior, KPIs, ranking e participação por categoria, evolução patrimonial, fluxo de caixa, heatmap e insights. As médias usam todos os meses da janela, inclusive vazios. best_month e worst_month são o maior e o menor remaining_amount. income_commitment_rate é gastos/entradas × 100; savings_rate é saldo/entradas × 100; ambos são zero quando não há entradas.
 
-A comparação mensal usa diferença do valor atual menos o anterior. Para variações percentuais em que o anterior é menor ou igual a zero, o resultado é 100 quando o atual é positivo e 0 nos demais casos. A participação por categoria divide o total da categoria pelo total de despesas. O heatmap classifica participações a partir de 40% como critical, 25% como warning, 12% como attention e o restante como safe.
+A comparação mensal usa a diferença do valor atual menos o anterior. Para variações percentuais em que o anterior é menor ou igual a zero, o resultado é 100 quando o atual é positivo e 0 nos demais casos. A participação por categoria divide o total da categoria pelo total de gastos. O heatmap classifica participações a partir de 40% como critical, 25% como warning, 12% como attention e o restante como safe.
 
-### Reserva mensal, contas e investimentos
+### Reservas e investimentos
 
-Contas de reserva e reserva mensal são entidades distintas:
+- ReserveAccount é um item patrimonial com nome, tipo (reserve ou investment) e estado. É arquivado, não excluído.
+- ReserveAccountEntry registra o saldo total declarado do item na competência, não um movimento. Sem declaração na competência, vale a mais recente anterior (is_inherited).
+- ReserveAccountStatusEntry registra a competência efetiva de arquivamento ou reativação.
+- MonthlyReserve é única por usuário e competência e guarda apenas as observações. POST /monthly-reserves faz upsert por competência; DELETE remove também os saldos declarados naquela competência, em uma transação.
+- PUT /reserve-account-balances grava vários saldos da mesma competência em uma transação. A tela envia renomeações, depois os saldos alterados e, por fim, o registro da competência.
+- As regras de saldo e status vigentes ficam somente em ReserveAccountService e servem tanto à tela quanto ao dashboard.
 
-- ReserveAccount é nome e estado ativo/inativo.
-- ReserveAccountEntry registra um snapshot balance por competência e conta, não um delta.
-- Sem snapshot na competência, a consulta herda o snapshot mais recente anterior. A resposta da conta apresenta saldo atual, saldo da competência anterior, delta e is_inherited.
-- MonthlyReserve é única por usuário e competência e mantém observations e investimento.
-- MonthlyReserveEntry armazena itens de investimento. Criar, editar ou excluir item recalcula investimento pela soma dos itens em transação com bloqueio do pai.
-- A API ainda aceita gravação direta do campo investimento; essa compatibilidade pode deixá-lo divergente da soma dos itens até a próxima mutação de item.
-- PUT /reserve-account-balances aceita vários snapshots na mesma competência e grava tudo em transação. A tela envia apenas contas ativas e saldos alterados. Renomeações são requests separados.
-- Contas arquivadas continuam com histórico acessível. O filtro active é aplicado ao cálculo do dashboard pelo estado atual, inclusive retrospectivamente.
-
-As migrations migraram valores históricos do antigo campo reserva_anterior para uma conta de reserva e removeram a coluna em migration posterior. O campo não existe no modelo atual.
+Detalhes em .ai/backend/contexts/monthly-reserve.md.
 
 ### Cartões
 
-Cards e CardCategory têm estado active. Listagens de gerenciamento podem incluir inativos com include_inactive; formulários de compra enviam somente itens ativos. Compras antigas continuam consultáveis após arquivamento. Exclusão de cartão/categoria com compras vinculadas é bloqueada; a interface orienta arquivar.
-
-CardPurchase armazena cabeçalho da compra. CardInstallment contém parcelas derivadas, e os relatórios mensais somam parcelas. Para cash, o Service normaliza total de parcelas e parcela inicial para 1. Para installment, o total é limitado a 60; a atualização exige os campos completos e substitui todas as parcelas na mesma transação.
-
-#### Distribuição de parcelas
-
-~~~text
-totalCentavos = round(total_amount × 100)
-baseCentavos = intdiv(totalCentavos, quantidade)
-resto = totalCentavos mod quantidade
-
-Para cada número i entre starting_installment_number e installments_total:
-    valorCentavos(i) = baseCentavos + 1 se i > installments_total - resto
-    competência(i) = reference_competency + (i - starting_installment_number) meses
-~~~
-
-O resto em centavos é distribuído às últimas parcelas do cronograma completo. Se a compra começa em K > 1, somente K..N é persistido, mantendo a divisão como se N parcelas tivessem sido calculadas. A competência de referência corresponde à primeira parcela persistida. O helper TypeScript exibe uma prévia; o backend é autoridade dos valores gravados.
-
-O campo installment_schedule_ended significa que a última competência prevista chegou ou passou. is_settled permanece por compatibilidade e não atesta pagamento. Não há ciclo de fatura, vencimento, quitação, pagamento parcial ou estorno.
-
-O dashboard de cartões soma card_installments e tem cache próprio. committed_future inclui parcelas com competência futura de qualquer payment_type; outstanding_balance restringe a payment_type installment. Competências sem compras contam como zero nas médias históricas. Os dashboards geral e de cartões não compartilham fontes, cálculos nem versão de cache.
+O módulo de cartões está indisponível temporariamente. Não há rotas, telas nem código de cartões; as tabelas foram mantidas no banco apenas para preservar os dados.
 
 ## Endpoints da API
 
-Todas as rotas usam o prefixo /api. Register e login são públicos; as demais listadas exigem auth:sanctum. Métodos exatos estão em routes/api.php.
+Todas as rotas usam o prefixo /api. Register e login são públicos; as demais exigem auth:sanctum. Métodos exatos estão em routes/api.php.
 
-| Área | Endpoints principais | Parâmetros/observações |
+| Área | Endpoints | Parâmetros/observações |
 |---|---|---|
 | Autenticação | POST /auth/register, POST /auth/login, POST /auth/logout | Logout protegido; cadastro/login têm throttles próprios. |
-| Categorias | GET/POST /categories; GET/PUT/PATCH/DELETE /categories/{id} | Categoria geral por usuário. |
+| Categorias | GET/POST /categories; GET/PUT/PATCH/DELETE /categories/{id} | Categoria por usuário. |
 | Transações | GET/POST /transactions; GET/PUT/PATCH/DELETE /transactions/{id} | GET exige competency válida. |
-| Reserva mensal | GET/POST /monthly-reserves; GET/PUT/PATCH/DELETE /monthly-reserves/{id}; GET/POST /monthly-reserves/{id}/entries; PUT/PATCH/DELETE /monthly-reserves/{id}/entries/{entry} | Os itens são investimentos. |
-| Contas de reserva | GET/POST /reserve-accounts; PUT/PATCH /reserve-accounts/{id}; GET /reserve-accounts/{id}/entries; PUT/DELETE /reserve-accounts/{id}/entries/{YYYY-MM}; PUT /reserve-account-balances | GET aceita competency e include_archived. Não há show nem delete para a conta. |
-| Dashboard geral | GET /dashboard/analytics, /monthly-summary, /category-comparison, /monthly-evolution, /month-comparison | analytics months de 2 a 12, padrão 6. |
-| Cartões | CRUD /cards, /card-categories e /card-purchases | Listas de cartões/categorias aceitam include_inactive; compras aceitam competency, card_id, card_category_id e payment_type. |
-| Dashboard de cartões | GET /card-dashboard/analytics, /card-dashboard/monthly-summary | analytics months de 2 a 24, padrão 6. |
+| Competências de reserva | GET/POST /monthly-reserves; DELETE /monthly-reserves/{id} | POST é upsert por competência (201 ao criar, 200 ao atualizar). |
+| Itens de reserva | GET/POST /reserve-accounts; PUT/PATCH /reserve-accounts/{id}; PUT /reserve-account-balances | GET aceita competency e include_archived. Não há show nem delete para o item. |
+| Dashboard | GET /dashboard/analytics | competency obrigatório; months de 2 a 12, padrão 6. |
 
-As rotas apiResource incluem show e PUT/PATCH para update. Use rotas e Requests como referência para parâmetros obrigatórios e formatos completos.
+## Processamento síncrono
 
-## Cache e eventos
-
-~~~mermaid
-flowchart TB
-    TxWrite["Transação"] --> FinanceEvent["DadosFinanceirosAlterados(user_id)"]
-    ReserveWrite["Conta, snapshot, reserva ou item de investimento"] --> FinanceEvent
-    CardWrite["Cartão, categoria de cartão ou compra"] --> CardEvent["CartaoDadosAlterados(user_id)"]
-
-    FinanceEvent --> FinanceListener["InvalidarCacheDashboard"]
-    CardEvent --> CardListener["InvalidarCacheCartoes"]
-    FinanceListener --> FinanceVersion["dashboard:user:{id}:version incrementa"]
-    CardListener --> CardVersion["cards:user:{id}:version incrementa"]
-
-    FinanceVersion --> FinanceKey["dashboard:analytics:user:{id}:{competency}:{months}:v{version}"]
-    CardVersion --> CardKey["cards:analytics:user:{id}:{competency}:{months}:v{version}"]
-    FinanceKey --> FinanceTTL["Cache::remember: cinco minutos"]
-    CardKey --> CardTTL["Cache::remember: cinco minutos"]
-~~~
-
-Mutações de transações, reservas e snapshots emitem DadosFinanceirosAlterados. Categorias financeiras gerais não emitem esse evento. Mutações de cartões, categorias de cartão e compras emitem CartaoDadosAlterados. Cada analytics usa usuário, competência, janela e versão na chave. O resumo mensal não usa o cache analítico.
+Não há filas, eventos de domínio nem cache no dashboard. config/queue.php usa apenas o driver sync, e toda gravação é concluída na própria requisição. Por isso, qualquer cadastro, edição ou exclusão de transação, categoria ou reserva aparece na consulta seguinte ao dashboard.
 
 ## Arquivos de referência
 
@@ -378,9 +274,8 @@ Mutações de transações, reservas e snapshots emitem DadosFinanceirosAlterado
 | Rotas e bootstrap | routes/api.php, routes/web.php, bootstrap/app.php |
 | Sessão | AuthController, AuthService, RegisterRequest, LoginRequest, authStore.ts, httpClient.ts |
 | Categorias e transações | CategoryService, TransactionService, seus Repositories, Requests e Resources |
-| Reserva | MonthlyReserveService, ReserveAccountService, repositories, models e migrations |
-| Dashboard geral | DashboardService, FinancialAnalyticsService, CategoryAnalyticsService, MonthlyComparisonService |
-| Cartões | CardPurchaseService, CardDashboardService, CardAnalyticsService, CardInstallmentRepository |
-| Cache | DadosFinanceirosAlterados, CartaoDadosAlterados e listeners de invalidação |
+| Reservas | ReserveAccountService, MonthlyReserveService, repositories, models e migrations |
+| Dashboard | MonthlySummaryService, FinancialAnalyticsService, CategoryAnalyticsService, MonthlyComparisonService |
+| Competências | app/Support/Competencia.php, app/Rules/CompetencyRule.php |
 | Persistência | database/migrations |
 | Frontend | frontend/src/pages, services, stores e router |

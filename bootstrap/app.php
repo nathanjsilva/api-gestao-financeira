@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\RecursoNaoEncontradoException;
 use App\Http\Middleware\ForceJsonResponse;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -20,5 +21,11 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        $exceptions->render(fn (RecursoNaoEncontradoException $exception) => response()->json([
+            'message' => $exception->getMessage(),
+        ], 404));
+
+        $exceptions->render(fn (DomainException $exception) => response()->json([
+            'message' => $exception->getMessage(),
+        ], 422));
     })->create();

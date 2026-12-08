@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Events\DadosFinanceirosAlterados;
+use App\Exceptions\RecursoNaoEncontradoException;
 use App\Models\Category;
 use App\Repositories\CategoryRepository;
 use DomainException;
@@ -19,50 +19,52 @@ class CategoryService
         return $this->categoryRepository->listarPorUsuarioId($usuarioId);
     }
 
-    public function buscarPorId(int $id, int $usuarioId): ?Category
+    public function obter(int $id, int $usuarioId): Category
     {
-        return $this->categoryRepository->buscarPorIdEUsuarioId($id, $usuarioId);
-    }
+        $categoria = $this->categoryRepository->buscarPorIdEUsuarioId($id, $usuarioId);
 
-    public function criar(int $usuarioId, array $dados): Category
-    {
-        $categoria = $this->categoryRepository->criar([
-            'user_id' => $usuarioId,
-            'name' => $dados['name'],
-            'type' => $dados['type'],
-        ]);
-
-        event(new DadosFinanceirosAlterados($usuarioId));
+        if ($categoria === null) {
+            throw new RecursoNaoEncontradoException('Categoria nao encontrada para este usuario.');
+        }
 
         return $categoria;
     }
 
+    public function criar(int $usuarioId, array $dados): Category
+    {
+        return $this->categoryRepository->criar([
+            'user_id' => $usuarioId,
+            'name' => $dados['name'],
+            'type' => $dados['type'],
+        ]);
+    }
+
     public function atualizar(int $id, int $usuarioId, array $dados): Category
     {
-        $categoria = $this->buscarCategoriaOuFalhar($id, $usuarioId);
+        $categoria = $this->obter($id, $usuarioId);
+        $alteraTipo = isset($dados['type']) && $dados['type'] !== $categoria->type;
+
+        if ($alteraTipo && $this->categoryRepository->possuiTransacoes($categoria)) {
+            throw new DomainException(
+                'Não é possível alterar o tipo de uma categoria que possui transações. Crie uma nova categoria para o outro tipo.'
+            );
+        }
 
         $this->categoryRepository->atualizar($categoria, $dados);
-        event(new DadosFinanceirosAlterados($usuarioId));
 
         return $categoria->refresh();
     }
 
     public function excluir(int $id, int $usuarioId): void
     {
-        $categoria = $this->buscarCategoriaOuFalhar($id, $usuarioId);
+        $categoria = $this->obter($id, $usuarioId);
 
-        $this->categoryRepository->excluir($categoria);
-        event(new DadosFinanceirosAlterados($usuarioId));
-    }
-
-    protected function buscarCategoriaOuFalhar(int $id, int $usuarioId): Category
-    {
-        $categoria = $this->buscarPorId($id, $usuarioId);
-
-        if ($categoria !== null) {
-            return $categoria;
+        if ($this->categoryRepository->possuiTransacoes($categoria)) {
+            throw new DomainException(
+                'Não é possível excluir uma categoria que possui transações. Altere ou exclua essas transações primeiro.'
+            );
         }
 
-        throw new DomainException('Categoria nao encontrada para este usuario.');
+        $this->categoryRepository->excluir($categoria);
     }
 }

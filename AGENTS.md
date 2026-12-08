@@ -44,7 +44,7 @@ Antes de qualquer alteração em código, testes, configuração ou documentaç�
 
 Leia também os arquivos de código, testes, rotas e configurações diretamente envolvidos. Verifique a estrutura atual antes de confiar em nomes de arquivos ou exemplos de documentação. Para tarefas que envolvam as duas camadas, siga as duas listas.
 
-O índice atual de contextos inclui autenticação, categorias, transações, reserva mensal, dashboard e cartões em .ai/backend/contexts/, além do contexto de cartões em .ai/frontend/cards.md. Consulte apenas os contextos relevantes para a alteração.
+O índice atual de contextos inclui autenticação, categorias, transações, reservas e dashboard em .ai/backend/contexts/, além do mapa do frontend em .ai/frontend/overview.md. Consulte apenas os contextos relevantes para a alteração.
 
 ## Processo de trabalho e autorização
 
@@ -88,7 +88,9 @@ O fluxo padrão é: rota → Form Request e Controller → Service → Repositor
 
 Use injeção de dependência por construtor. Prefira propriedades readonly quando compatíveis com a classe e o padrão existente. Use eager loading quando necessário para evitar consultas N+1.
 
-DashboardService coordena os endpoints analíticos financeiros. FinancialAnalyticsService, CategoryAnalyticsService e MonthlyComparisonService apoiam o dashboard financeiro; CardDashboardService e CardAnalyticsService pertencem ao módulo de cartões e permanecem independentes. Consulte o contexto do módulo para os fluxos e os dados retornados.
+FinancialAnalyticsService monta o painel do dashboard; MonthlySummaryService calcula o resumo financeiro e patrimonial de cada competência; CategoryAnalyticsService e MonthlyComparisonService apoiam rankings e comparações. Use App\Support\Competencia para calcular competências (nunca Carbon::createFromFormat('Y-m') sem o prefixo !). Consulte o contexto do módulo para os fluxos e os dados retornados.
+
+Services sinalizam erros com exceções: RecursoNaoEncontradoException para recurso inexistente ou de outro usuário (404) e DomainException para regra de negócio violada (422). O handler central em bootstrap/app.php converte ambas em JSON; controllers não usam try/catch para isso.
 
 Todas as respostas da API são JSON. Preserve os contratos e os códigos HTTP existentes: normalmente 200 para consulta e atualização, 201 para criação, 200 ou 204 para exclusão, 401 para não autenticado, 404 para recurso inexistente ou sem acesso e 422 para validação inválida. Confirme o comportamento da rota e do recurso antes de alterá-los.
 
@@ -125,10 +127,11 @@ O isolamento entre usuários é obrigatório e deve ser garantido no backend em 
 
 - Não mude uma regra de negócio sem autorização explícita.
 - Nunca edite uma migration existente. Para mudanças de schema, crie uma nova migration, com método down() que permita rollback. Não remova campo ou dado existente sem uma migração compatível e autorização.
-- Preserve os valores e formatos de domínio já usados: competência YYYY-MM; tipos financeiros income e expense; status de transação paid e pending; pagamento de cartão cash e installment. Confirme o contexto específico antes de alterar qualquer regra.
+- Preserve os valores e formatos de domínio já usados: competência YYYY-MM; tipos financeiros income e expense; status de transação paid e pending; tipos de item patrimonial reserve e investment. Confirme o contexto específico antes de alterar qualquer regra.
 - A competência é validada por App\Rules\CompetencyRule no backend. Use o helper de competência existente no frontend.
-- Preserve o isolamento do módulo de cartões em relação às categorias e transações financeiras gerais. Não acople os cálculos ou o cache dos dois dashboards sem uma mudança aprovada e análise de impacto.
-- Os analytics do dashboard usam cache de cinco minutos. Ao alterar dados que afetam analytics, verifique a invalidação; as chaves precisam manter o isolamento por usuário e competência. O dashboard de cartões tem fluxo e invalidação próprios.
+- Toda operação é processada imediatamente, na própria requisição. Não há filas (config/queue.php fixa o driver sync) nem cache no dashboard: cadastros e alterações de transações, categorias e reservas precisam aparecer no dashboard na consulta seguinte. Não introduza filas, jobs, processamento assíncrono ou cache de analytics sem uma decisão aprovada.
+- O dashboard soma transações pagas e pendentes nos totais do mês e informa a parcela pendente separadamente.
+- O módulo de cartões está indisponível temporariamente e não possui código no projeto. As tabelas de cartões e suas migrations são mantidas apenas para preservar os dados; não as remova nem as utilize sem uma decisão aprovada.
 - Não mude nomes de rotas, formato de requests/responses ou interfaces de Services sem verificar todos os consumidores e atualizar as partes correspondentes do frontend, testes e documentação.
 - Use transações de banco quando uma operação de negócio gravar múltiplos registros que precisem permanecer consistentes.
 
@@ -181,7 +184,7 @@ Revise o diff e confirme:
 1. A alteração corresponde ao pedido e não inclui mudanças não relacionadas.
 2. A arquitetura e a nomenclatura seguem os padrões da área.
 3. Autenticação, autorização, validação e isolamento por usuário estão corretos.
-4. Migrations, integridade dos dados, transações e cache foram considerados quando aplicáveis.
+4. Migrations, integridade dos dados e transações de banco foram considerados quando aplicáveis; nenhuma fila ou cache atrasa o reflexo dos dados no dashboard.
 5. Contratos de API, rotas e consumidores frontend continuam compatíveis ou foram atualizados juntos.
 6. Testes e verificações adequados foram executados, ou a limitação foi informada.
 7. Não ficaram segredos, logs de depuração ou documentação contraditória.

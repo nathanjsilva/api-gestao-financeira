@@ -5,8 +5,12 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * Registro de uma competencia na tela de Reservas (observacoes do mes).
+ * A coluna legada "investimento" permanece no banco apenas para o arquivo e o
+ * rollback da migration de investimentos legados; a aplicacao nao a utiliza.
+ */
 class MonthlyReserve extends Model
 {
     use HasFactory;
@@ -19,29 +23,11 @@ class MonthlyReserve extends Model
     protected $fillable = [
         'user_id',
         'competency',
-        'investimento',
         'observations',
     ];
-
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
-    protected function casts(): array
-    {
-        return [
-            'investimento' => 'decimal:2',
-        ];
-    }
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
-    }
-
-    public function entries(): HasMany
-    {
-        return $this->hasMany(MonthlyReserveEntry::class);
     }
 }

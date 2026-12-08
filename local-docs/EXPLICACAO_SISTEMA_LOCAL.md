@@ -9,7 +9,8 @@ Este arquivo é um resumo local da implementação. As regras normativas estão 
 - Backend: Laravel 13, Sanctum, Eloquent e API JSON em /api.
 - Frontend: SPA Vue 3 com TypeScript em frontend/.
 - Persistência: banco configurado pelo ambiente; Docker Compose fornece MySQL 8.
-- Cache: Laravel configurável. O Compose fornece Redis, mas config/cache.php usa database como padrão.
+- Cache: Laravel configurável (sessões e limites de requisição). O Compose fornece Redis, mas config/cache.php usa database como padrão. O dashboard não usa cache.
+- Processamento síncrono: não há filas nem worker.
 - Docker Compose sobe app, db e redis; a SPA é executada separadamente pelo Vite.
 
 A rota web / retorna a view welcome do Laravel. Ela não publica a SPA.
@@ -36,27 +37,21 @@ O cliente Vue chama a API por services de módulo e pelo httpClient compartilhad
 - Autenticação: cadastro, login, logout e tokens pessoais Sanctum.
 - Categorias gerais: categorias income/expense para transações.
 - Transações: registros por competência; paid e pending são ambos incluídos nos agregados.
-- Reserva: contas nomeadas, snapshots de saldo por competência, reserva mensal e itens de investimento.
-- Dashboard geral: transações, contas de reserva ativas e investimento mensal.
-- Cartões: cartões, categorias próprias, compras e parcelas previstas.
-- Dashboard de cartões: agrega parcelas e mantém cache independente do dashboard geral.
+- Reservas: itens de reserva e de investimento com saldo total declarado por competência e competências registradas com observações.
+- Dashboard: transações (pagas e pendentes) e saldos vigentes dos itens ativos, calculados a cada consulta.
 
-Categorias de cartão não são categorias gerais. Compras de cartão não são integradas automaticamente a transações.
+O módulo de cartões está indisponível temporariamente: o código foi removido e as tabelas foram mantidas no banco apenas para preservar os dados.
 
 ## Fórmulas implementadas
 
 ~~~text
-saldo restante = total de receitas - total de despesas
-reserva base = soma dos snapshots vigentes das contas atualmente ativas
-reserva atual = reserva base + saldo restante
-total guardado = reserva atual + investimento mensal
+saldo do mês = entradas - gastos (pagas e pendentes)
+reserva = soma dos saldos vigentes dos itens reserve ativos na competência
+investimento = soma dos saldos vigentes dos itens investment ativos na competência
+total guardado = reserva + investimento
 ~~~
 
-O snapshot é um saldo declarado, não uma movimentação. Sem declaração na competência consultada, herda-se a declaração anterior. O status ativo atual da conta afeta também as consultas históricas.
-
-Itens de investimento somam o campo investimento quando criados, editados ou excluídos. A API permite gravar o total diretamente, portanto pode haver divergência até a próxima mutação de item.
-
-Compras de cartão geram parcelas em centavos inteiros; os centavos restantes vão para as parcelas finais. Os dashboards de cartões somam parcelas, e não o valor total do cabeçalho.
+O saldo declarado não é uma movimentação. Sem declaração na competência consultada, herda-se a declaração anterior. Arquivar um item retira seu saldo a partir da competência informada no arquivamento. O saldo do mês não altera o patrimônio.
 
 ## Fonte de verdade do comportamento
 

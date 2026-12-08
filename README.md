@@ -9,7 +9,7 @@ Aplicação multiusuário de finanças pessoais. O repositório contém uma API 
 | API | Laravel 13, Sanctum e Eloquent; Composer exige PHP ^8.3 e a imagem Docker atual usa PHP 8.4 com Apache |
 | SPA | Vue 3, TypeScript, Vue Router, Pinia, Axios, Tailwind CSS 4, ApexCharts |
 | Banco do ambiente Docker | MySQL 8 |
-| Cache | Cache Laravel configurável, com database como padrão; o Compose também oferece Redis |
+| Cache | Cache Laravel configurável (usado por sessões e limites de requisição), com database como padrão; o Compose também oferece Redis. O dashboard não usa cache. |
 | Execução local | API em localhost:8000; Vite em localhost:5173 |
 
 A SPA está em frontend/ e não é servida pela rota web do Laravel. A rota / retorna a view welcome. O Docker Compose inicia API, MySQL e Redis, mas não inicia o Vite nem publica frontend/dist.
@@ -19,10 +19,10 @@ A SPA está em frontend/ e não é servida pela rota web do Laravel. A rota / re
 - Autenticação e sessão por token Sanctum.
 - Categorias financeiras de entrada e saída.
 - Transações por competência mensal.
-- Contas de reserva com snapshots de saldo e herança entre competências.
-- Reserva mensal com itens de investimento.
-- Dashboard financeiro geral.
-- Cartões, categorias próprias de cartão, compras à vista ou parceladas e dashboard de cartões independente.
+- Reservas e investimentos: itens patrimoniais com saldo total declarado por competência e herança entre competências.
+- Dashboard financeiro, atualizado a cada consulta.
+
+O módulo de cartões está indisponível temporariamente: o código foi removido e as tabelas de cartões foram mantidas no banco apenas para preservar os dados.
 
 ## Arquitetura
 
@@ -42,13 +42,11 @@ Controllers coordenam HTTP e delegam regras a Services. Services coordenam o dom
 
 - A competência usa YYYY-MM e é validada no backend por CompetencyRule.
 - Categorias e registros financeiros pertencem ao usuário autenticado. O cliente não define user_id.
-- Uma transação depende de categoria do mesmo usuário e do mesmo tipo.
-- Transações pagas e pendentes entram nos agregados financeiros; is_recurring é apenas um marcador e não cria meses futuros.
-- ReserveAccountEntry é snapshot de saldo, não movimento. Na ausência de snapshot na competência, usa-se o último anterior.
-- MonthlyReserve.investimento pode ser enviado diretamente pela API. Alterações em itens de investimento recalculam o total como soma dos itens.
-- Compras de cartão geram CardInstallment. Os painéis de cartões somam parcelas, não total_amount da compra.
-- Dados de cartão não alimentam o dashboard financeiro geral.
-- Os dois dashboards têm cache e invalidação separados, com chaves por usuário.
+- Uma transação depende de categoria do mesmo usuário e do mesmo tipo. Categorias com transações não podem ser excluídas nem mudar de tipo.
+- O dashboard soma transações pagas e pendentes nos totais do mês e mostra a parte pendente como detalhe; is_recurring é apenas um marcador e não cria meses futuros.
+- ReserveAccountEntry é o saldo total declarado do item na competência, não um movimento. Na ausência de declaração, usa-se a última anterior.
+- Excluir uma competência em Reservas apaga também os saldos declarados nela.
+- Tudo é processado na própria requisição: não há filas nem cache no dashboard, então qualquer alteração aparece na consulta seguinte.
 
 As fórmulas e limitações contábeis estão em docs/fluxograma-arquitetura-aplicacao.md e nos contextos em .ai/backend/contexts/.
 

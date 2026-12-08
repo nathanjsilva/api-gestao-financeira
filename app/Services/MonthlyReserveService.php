@@ -2,128 +2,71 @@
 
 namespace App\Services;
 
-use App\Events\DadosFinanceirosAlterados;
+use App\Exceptions\RecursoNaoEncontradoException;
 use App\Models\MonthlyReserve;
-use App\Models\MonthlyReserveEntry;
-use App\Repositories\MonthlyReserveEntryRepository;
 use App\Repositories\MonthlyReserveRepository;
-use DomainException;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 
+/**
+ * Registro de uma competencia na tela de Reservas: guarda as observacoes do mes
+ * e expoe o resumo financeiro e patrimonial daquela competencia.
+ */
 class MonthlyReserveService
 {
     public function __construct(
         protected MonthlyReserveRepository $monthlyReserveRepository,
-        protected MonthlyReserveEntryRepository $monthlyReserveEntryRepository,
-        protected DashboardService $dashboardService,
+        protected MonthlySummaryService $monthlySummaryService,
+        protected ReserveAccountService $reserveAccountService,
     ) {}
 
     public function listar(int $usuarioId): Collection
     {
         $reservas = $this->monthlyReserveRepository->listarPorUsuarioId($usuarioId);
-
-        $this->anexarSaldos($usuarioId, $reservas);
+        $this->anexarResumos($usuarioId, $reservas);
 
         return $reservas;
     }
 
-    public function buscarPorCompetencia(int $usuarioId, string $competencia): ?MonthlyReserve
+    /**
+     * Cria ou atualiza o registro da competencia.
+     */
+    public function salvar(int $usuarioId, array $dados): MonthlyReserve
     {
-        return $this->monthlyReserveRepository->buscarPorUsuarioIdECompetencia($usuarioId, $competencia);
-    }
+        $reserva = $this->monthlyReserveRepository->salvarPorCompetencia(
+            $usuarioId,
+            $dados['competency'],
+            ['observations' => $dados['observations'] ?? null],
+        );
 
-    public function buscarPorId(int $id, int $usuarioId): ?MonthlyReserve
-    {
-        $reservaMensal = $this->monthlyReserveRepository->buscarPorIdEUsuarioId($id, $usuarioId);
-
-        if ($reservaMensal !== null) {
-            $this->anexarSaldos($usuarioId, [$reservaMensal]);
-        }
-
-        return $reservaMensal;
-    }
-
-    public function criar(int $usuarioId, array $dados): MonthlyReserve
-    {
-        $reservaExistente = $this->buscarPorCompetencia($usuarioId, $dados['competency']);
-
-        if ($reservaExistente !== null) {
-            throw new DomainException('Ja existe uma reserva mensal cadastrada para esta competencia.');
-        }
-
-        $reserva = $this->monthlyReserveRepository->criar([
-            'user_id' => $usuarioId,
-            'competency' => $dados['competency'],
-            'investimento' => 0,
-            'observations' => $dados['observations'] ?? null,
-        ]);
-
-        event(new DadosFinanceirosAlterados($usuarioId));
-
-        $this->anexarSaldos($usuarioId, [$reserva]);
+        $this->anexarResumos($usuarioId, [$reserva]);
 
         return $reserva;
     }
 
-    public function atualizar(int $id, int $usuarioId, array $dados): MonthlyReserve
-    {
-        $reservaMensal = $this->buscarPorIdOuFalhar($id, $usuarioId);
-
-        if (isset($dados['competency']) && $dados['competency'] !== $reservaMensal->competency) {
-            $reservaExistente = $this->buscarPorCompetencia($usuarioId, $dados['competency']);
-
-            if ($reservaExistente !== null) {
-                throw new DomainException('Ja existe uma reserva mensal cadastrada para a competencia informada.');
-            }
-        }
-
-        unset($dados['investimento']);
-        $this->monthlyReserveRepository->atualizar($reservaMensal, $dados);
-
-        event(new DadosFinanceirosAlterados($usuarioId));
-
-        $reservaMensal->refresh();
-
-        $this->anexarSaldos($usuarioId, [$reservaMensal]);
-
-        return $reservaMensal;
-    }
-
+    /**
+     * Exclui o registro da competencia e os saldos declarados nela. As
+     * competencias seguintes sem declaracao propria voltam a herdar o saldo
+     * declarado anteriormente.
+     */
     public function excluir(int $id, int $usuarioId): void
     {
-        $reservaMensal = $this->buscarPorIdOuFalhar($id, $usuarioId);
+        $reserva = $this->monthlyReserveRepository->buscarPorIdEUsuarioId($id, $usuarioId);
 
-        $this->monthlyReserveRepository->excluir($reservaMensal);
+        if ($reserva === null) {
+            throw new RecursoNaoEncontradoException('Reserva mensal nao encontrada para este usuario.');
+        }
 
-        event(new DadosFinanceirosAlterados($usuarioId));
-    }
-
-    public function listarLancamentos(int $reservaId, int $usuarioId): Collection
-    {
-        $reservaMensal = $this->buscarPorIdOuFalhar($reservaId, $usuarioId);
-
-        return $this->monthlyReserveEntryRepository->listarPorReservaId($reservaMensal->id);
-    }
-
-    public function criarLancamento(int $reservaId, int $usuarioId, array $dados): MonthlyReserveEntry
-    {
-        throw new DomainException('Lancamentos legados de investimento sao somente leitura. Cadastre o saldo em Reservas.');
-    }
-
-    public function atualizarLancamento(int $reservaId, int $lancamentoId, int $usuarioId, array $dados): MonthlyReserveEntry
-    {
-        throw new DomainException('Lancamentos legados de investimento sao somente leitura.');
-    }
-
-    public function excluirLancamento(int $reservaId, int $lancamentoId, int $usuarioId): void
-    {
-        throw new DomainException('Lancamentos legados de investimento sao somente leitura.');
+        DB::transaction(function () use ($reserva, $usuarioId): void {
+            $this->reserveAccountService->excluirSaldosDaCompetencia($usuarioId, $reserva->competency);
+            $this->monthlyReserveRepository->excluir($reserva);
+        });
     }
 
     /**
      * @param  iterable<MonthlyReserve>  $reservas
      */
-    protected function anexarSaldos(int $usuarioId, iterable $reservas): void
+    protected function anexarResumos(int $usuarioId, iterable $reservas): void
     {
         $competencias = collect($reservas)->pluck('competency')->all();
 
@@ -131,21 +74,10 @@ class MonthlyReserveService
             return;
         }
 
-        $saldos = $this->dashboardService->obterSaldosIndexadosPorCompetencia($usuarioId, $competencias);
+        $resumos = $this->monthlySummaryService->obterResumosPorCompetencia($usuarioId, $competencias);
 
         foreach ($reservas as $reserva) {
-            $reserva->setAttribute('saldo_calculado', $saldos[$reserva->competency] ?? null);
+            $reserva->setAttribute('resumo', $resumos[$reserva->competency]);
         }
-    }
-
-    protected function buscarPorIdOuFalhar(int $id, int $usuarioId): MonthlyReserve
-    {
-        $reservaMensal = $this->monthlyReserveRepository->buscarPorIdEUsuarioId($id, $usuarioId);
-
-        if ($reservaMensal !== null) {
-            return $reservaMensal;
-        }
-
-        throw new DomainException('Reserva mensal nao encontrada para este usuario.');
     }
 }

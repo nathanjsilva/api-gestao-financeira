@@ -22,6 +22,25 @@ class ReserveAccountRepository
             ->get();
     }
 
+    /**
+     * Todas as contas do usuario com os saldos declarados ate a competencia
+     * maxima e o historico de status, ambos em ordem crescente de competencia.
+     */
+    public function listarComHistoricoAte(int $userId, string $competenciaMaxima): Collection
+    {
+        return $this->model
+            ->query()
+            ->where('user_id', $userId)
+            ->with([
+                'statusEntries',
+                'entries' => fn ($query) => $query
+                    ->where('competency', '<=', $competenciaMaxima)
+                    ->orderBy('competency'),
+            ])
+            ->orderBy('name')
+            ->get();
+    }
+
     public function buscarPorIdEUsuarioId(int $id, int $userId): ?ReserveAccount
     {
         return $this->model

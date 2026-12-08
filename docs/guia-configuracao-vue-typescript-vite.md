@@ -82,5 +82,4 @@ Use services por módulo e o httpClient compartilhado para chamadas HTTP. Guards
 
 - [AGENTS.md](../AGENTS.md) — regras normativas.
 - [Mapa de módulos frontend](../.ai/frontend/overview.md).
-- [Módulo frontend de cartões](../.ai/frontend/cards.md).
 - [Fluxos e contratos da aplicação](fluxograma-arquitetura-aplicacao.md).

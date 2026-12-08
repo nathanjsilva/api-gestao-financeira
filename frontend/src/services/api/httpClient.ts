@@ -1,4 +1,4 @@
-import axios from 'axios'
+import axios, { type AxiosResponse } from 'axios'
 import { API_BASE_URL } from '../../constants/api'
 import { ROUTE_NAMES } from '../../constants/routeNames'
 import { router } from '../../router'
@@ -42,3 +42,11 @@ httpClient.interceptors.response.use(
     return Promise.reject(error)
   },
 )
+
+export function getData<T = any>(response: AxiosResponse<{ data: T }>): T {
+  return response.data.data
+}
+
+export function isRequestCanceled(error: unknown): boolean {
+  return axios.isCancel(error)
+}

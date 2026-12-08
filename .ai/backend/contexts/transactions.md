@@ -2,7 +2,7 @@
 
 ## Responsabilidade e dependências
 
-CRUD de transações do usuário por competência mensal. Cada transação depende de uma categoria geral do mesmo usuário e do mesmo tipo. O dashboard geral soma as transações; o módulo de cartões é independente.
+CRUD de transações do usuário por competência mensal. Cada transação depende de uma categoria geral do mesmo usuário e do mesmo tipo. O dashboard soma as transações pagas e pendentes.
 
 ## Estrutura principal
 
@@ -35,7 +35,6 @@ Formulário
 → TransactionController obtém a identidade autenticada e dados validados
 → TransactionService confirma ownership e compatibilidade do tipo da categoria
 → TransactionRepository persiste com user_id autenticado e carrega category
-→ emite DadosFinanceirosAlterados
 → TransactionResource retorna a resposta
 ~~~
 
@@ -43,7 +42,7 @@ A validação de existência no Request não garante compatibilidade do tipo; es
 
 ## Fluxo de atualização
 
-UpdateTransactionRequest aceita campos parciais. O Service busca a transação por id e usuário, combina type/category_id enviados com os valores atuais, verifica a categoria final e atualiza o registro. Recurso de outro usuário é tratado como inexistente.
+UpdateTransactionRequest aceita campos parciais. O Service busca a transação por id e usuário, combina type/category_id enviados com os valores atuais, verifica a categoria final e atualiza o registro. Recurso de outro usuário é tratado como inexistente (404, via RecursoNaoEncontradoException). Categoria incompatível com o tipo gera DomainException (422).
 
 ## Validações
 
@@ -57,13 +56,11 @@ Update permite campos parciais. Se categoria ou tipo não forem enviados, o Serv
 2. category_id deve pertencer ao usuário autenticado e ter o mesmo type da transação.
 3. A listagem sempre exige competency; não existe endpoint para listar todos os meses de uma vez.
 4. is_recurring é marcador informativo e não gera transações futuras.
-5. O dashboard inclui transações paid e pending, pois não há data de liquidação.
-6. Criação, atualização e exclusão emitem DadosFinanceirosAlterados e avançam a versão do cache geral.
-7. Categorias financeiras não emitem esse evento ao serem alteradas; nomes em analytics cacheados podem demorar até cinco minutos para atualizar.
+5. O dashboard inclui transações paid e pending nos totais do mês e informa a parcela pendente separadamente.
 
 ## Integração com analytics
 
-DashboardService agrega receitas/despesas por competência e tipo. FinancialAnalyticsService usa as agregações para evolução, fluxo, comparações, ranking de despesas, taxas e insights. Os métodos de agregação ficam em TransactionRepository.
+MonthlySummaryService agrega receitas e despesas por competência, tipo e status. FinancialAnalyticsService usa essas agregações para fluxo, comparações, ranking de despesas, taxas e insights. Os métodos de agregação ficam em TransactionRepository. Não há cache: alterações aparecem no dashboard na consulta seguinte.
 
 ## Referências
 

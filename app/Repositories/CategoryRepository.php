@@ -40,6 +40,11 @@ class CategoryRepository
             ->first();
     }
 
+    public function possuiTransacoes(Category $category): bool
+    {
+        return $category->transactions()->exists();
+    }
+
     public function criar(array $data): Category
     {
         return $this->model->query()->create($data);

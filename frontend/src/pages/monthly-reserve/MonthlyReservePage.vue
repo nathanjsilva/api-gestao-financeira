@@ -14,6 +14,7 @@ import { useLoading } from '../../composables/useLoading'
 import { usePagination } from '../../composables/usePagination'
 import { getCurrentCompetency } from '../../helpers/competency'
 import { formatCurrency } from '../../helpers/currency'
+import { formatPercentage } from '../../helpers/percentage'
 import { monthlyReserveService } from '../../services/monthly-reserves/monthlyReserveService'
 
 const reserves = ref([])
@@ -23,11 +24,12 @@ const { generalError, clearErrors, setErrorsFromApi } = useFormErrors()
 
 const { currentPage, totalPages, paginatedItems, pageNumbers, nextPage, prevPage, goToPage } = usePagination(reserves)
 
-const latestReserve = computed(() => reserves.value[0] || null)
+// Registro vigente na competência atual: o da própria competência ou o mais recente anterior a ela.
+const latestReserve = computed(() => reserves.value.find((reserve) => reserve.competency <= getCurrentCompetency()) || null)
 const reserveDifference = computed(() => Number(latestReserve.value?.reserve_variation || 0))
 const investmentDifference = computed(() => Number(latestReserve.value?.investment_variation || 0))
-const previousReserveTotal = computed(() => Number(latestReserve.value?.current_reserve || 0) - reserveDifference.value)
-const reserveGrowthPercentage = computed(() => percentageChange(Number(latestReserve.value?.current_reserve || 0), previousReserveTotal.value))
+const previousReserveTotal = computed(() => Number(latestReserve.value?.reserve_total || 0) - reserveDifference.value)
+const reserveGrowthPercentage = computed(() => percentageChange(Number(latestReserve.value?.reserve_total || 0), previousReserveTotal.value))
 const isEditModalOpen = computed(() => editingId.value !== null)
 const editingReserve = computed(() => reserves.value.find((reserve) => reserve.id === editingId.value) || null)
 
@@ -77,12 +79,6 @@ function percentageChange(current, previous) {
   return ((current - previous) / previous) * 100
 }
 
-function formatPercentage(value) {
-  return `${Number(value || 0).toLocaleString('pt-BR', {
-    maximumFractionDigits: 1,
-  })}%`
-}
-
 async function loadReserves() {
   clearErrors()
 
@@ -104,7 +100,11 @@ function closeEditModal() {
 }
 
 async function removeReserve(reserve) {
-  if (!confirm(`Excluir a reserva da competência ${reserve.competency}?`)) {
+  const message = `Excluir a competência ${reserve.competency}?\n\n`
+    + 'As observações e os saldos declarados nesta competência serão apagados. '
+    + 'Os meses seguintes sem declaração própria voltarão a usar o último saldo anterior.'
+
+  if (!confirm(message)) {
     return
   }
 
@@ -141,7 +141,7 @@ onMounted(loadReserves)
           <div>
             <p class="text-sm font-semibold text-slate-400">Reserva atual</p>
             <strong class="mt-3 block text-3xl font-black text-slate-50">
-              {{ formatCurrency(latestReserve?.current_reserve) }}
+              {{ formatCurrency(latestReserve?.reserve_total) }}
             </strong>
             <p class="mt-3 text-sm" :class="reserveDifference >= 0 ? 'text-emerald-300' : 'text-rose-300'">
               {{ reserveDifference >= 0 ? '↑' : '↓' }} {{ formatPercentage(reserveGrowthPercentage) }} vs. registro anterior
@@ -194,6 +194,7 @@ onMounted(loadReserves)
         <div class="mt-6">
           <MonthlyReserveEditor
             :initial-competency="getCurrentCompetency()"
+            :reserves="reserves"
             allow-reset
             @saved="loadReserves"
           />
@@ -252,7 +253,7 @@ onMounted(loadReserves)
           <tbody>
             <tr v-for="reserve in paginatedItems" :key="reserve.id">
               <td class="font-black text-slate-50">{{ reserve.competency }}</td>
-              <td><span class="value-badge value-badge--info">{{ formatCurrency(reserve.current_reserve) }}</span></td>
+              <td><span class="value-badge value-badge--info">{{ formatCurrency(reserve.reserve_total) }}</span></td>
               <td><span class="value-badge value-badge--success">{{ formatCurrency(reserve.total_saved) }}</span></td>
               <td>{{ formatCurrency(reserve.total_income) }}</td>
               <td>{{ formatCurrency(reserve.total_expense) }}</td>
@@ -286,7 +287,7 @@ onMounted(loadReserves)
             </strong>
           </div>
           <div class="mt-4 grid gap-3 @min-[40rem]:grid-cols-2">
-            <span class="value-badge value-badge--info">Reserva: {{ formatCurrency(reserve.current_reserve) }}</span>
+            <span class="value-badge value-badge--info">Reserva: {{ formatCurrency(reserve.reserve_total) }}</span>
             <span class="value-badge value-badge--success">Guardado: {{ formatCurrency(reserve.total_saved) }}</span>
             <span class="value-badge">Entradas: {{ formatCurrency(reserve.total_income) }}</span>
             <span class="value-badge value-badge--danger">Gastos: {{ formatCurrency(reserve.total_expense) }}</span>
@@ -313,9 +314,8 @@ onMounted(loadReserves)
       <MonthlyReserveEditor
         v-if="editingReserve"
         :key="editingId"
-        :reserve-id="editingReserve.id"
         :initial-competency="editingReserve.competency"
-        :initial-observations="editingReserve.observations || ''"
+        :reserves="reserves"
         show-cancel
         @saved="loadReserves"
         @cancel="closeEditModal"

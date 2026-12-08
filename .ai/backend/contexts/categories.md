@@ -2,7 +2,7 @@
 
 ## Responsabilidade
 
-CRUD de categorias gerais do usuário para classificar transações de entrada ou saída. Categorias de cartão pertencem a outro módulo e não se relacionam com estas categorias.
+CRUD de categorias do usuário para classificar transações de entrada ou saída.
 
 ## Estrutura e restrições
 
@@ -16,21 +16,21 @@ Rotas sob auth:sanctum:
 - POST /api/categories cria.
 - GET /api/categories/{id} consulta categoria própria.
 - PUT/PATCH /api/categories/{id} atualiza parcialmente.
-- DELETE /api/categories/{id} exclui; a FK pode rejeitar se houver transações vinculadas.
+- DELETE /api/categories/{id} exclui.
 
-## Validação e fluxo
+## Validação e regras
 
-StoreCategoryRequest e UpdateCategoryRequest removem espaços do name e validam type e unicidade por usuário/tipo. CategoryService coordena operações e recebe o ID autenticado pelo Controller. CategoryRepository filtra listagens e buscas por user_id.
-
-A compatibilidade entre type da categoria e type da transação é verificada por TransactionService quando a transação é criada ou atualizada. Atualizar o tipo da categoria não reclassifica transações existentes nem faz uma verificação em lote dessas transações.
+- StoreCategoryRequest e UpdateCategoryRequest removem espaços do name. A unicidade é conferida sobre o par nome + tipo resultante, inclusive quando a edição envia só o tipo ou só o nome.
+- **Excluir** uma categoria que possui transações é bloqueado com 422 e mensagem orientando a alterar ou excluir as transações antes.
+- **Alterar o tipo** de uma categoria que possui transações é bloqueado com 422. Sem transações, o tipo pode ser alterado.
+- A compatibilidade entre o tipo da categoria e o da transação é verificada por TransactionService na criação e na atualização da transação.
+- Categoria de outro usuário é tratada como inexistente (404).
 
 ## Repositório usado por transações
 
 ~~~php
 buscarPorIdTipoEUsuarioId(int $id, int $userId, string $type): ?Category
 ~~~
-
-Este método exige simultaneamente ID, usuário e tipo. Uma associação ausente ou incompatível gera erro de domínio no fluxo de transação.
 
 ## Arquivos principais
 
